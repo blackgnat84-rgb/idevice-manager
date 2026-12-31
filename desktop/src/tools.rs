@@ -7,15 +7,17 @@ pub enum Tool {
     Restore,
     Ramdisk,
     Blobs,
+    Dependencies,
 }
 
-/// The nav pills, in order, which is also the order of the Ctrl+number shortcuts.
+/// The nav rows, in order, which is also the order of the Ctrl+number shortcuts.
 pub const NAV: &[Tool] = &[
     Tool::Device,
     Tool::Firmware,
     Tool::Restore,
     Tool::Ramdisk,
     Tool::Blobs,
+    Tool::Dependencies,
 ];
 
 impl Tool {
@@ -25,11 +27,12 @@ impl Tool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Device => "Device & Normal Mode",
-            Tool::Firmware => "Firmware & Downloads",
-            Tool::Restore => "Restore & Downgrade",
-            Tool::Ramdisk => "Ramdisk & DFU",
-            Tool::Blobs => "SHSH Blobs & Tools",
+            Tool::Device => "Device Info",
+            Tool::Firmware => "Firmware Catalog",
+            Tool::Restore => "Restore Manager",
+            Tool::Ramdisk => "Ramdisk Loader",
+            Tool::Blobs => "SHSH Tickets",
+            Tool::Dependencies => "Dependencies",
         }
     }
 
@@ -40,7 +43,8 @@ impl Tool {
             Tool::Firmware => "Signed and unsigned firmware from AppleDB, downloaded with aria2c",
             Tool::Restore => "Restore or downgrade with the method that fits the device",
             Tool::Ramdisk => "Prepare pwned DFU or kDFU and boot an SSH ramdisk",
-            Tool::Blobs => "Saved SHSH blobs and the command-line tools the app uses",
+            Tool::Blobs => "Saved SHSH blobs and the devices they belong to",
+            Tool::Dependencies => "The command-line tools the app uses, and how to install them",
         }
     }
 
@@ -51,6 +55,7 @@ impl Tool {
             Tool::Restore => "icons/flash.svg",
             Tool::Ramdisk => "icons/terminal.svg",
             Tool::Blobs => "icons/key.svg",
+            Tool::Dependencies => "icons/pulse.svg",
         }
     }
 }

@@ -9,35 +9,56 @@ macro_rules! colors {
 }
 
 colors! {
-    /// Titlebar and left sidebar.
-    rail = 0x101012;
-    /// Cards and tiles on the canvas.
-    sidebar = 0x1e1e22;
-    /// Main workspace.
-    canvas = 0x161619;
-    /// Activity log.
-    drawer = 0x111113;
-    /// The USB status card and other recessed wells.
-    inset = 0x18181b;
-    /// Active pill, inner chips and buttons.
-    raised = 0x242429;
-    border = 0x2c2c32;
-    text = 0xe3e4e8;
-    text_muted = 0x9b9ca6;
+    /// Dark chrome: titlebar, left sidebar, tooltips.
+    rail = 0x111111;
+    /// Active nav pill.
+    nav_active = 0x2a2a2e;
+    /// Nav labels on the dark sidebar.
+    nav_text = 0xf5f5f7;
+    nav_muted = 0xa0a0a5;
+    /// Pinned USB status box.
+    usb_box = 0x1c1c1f;
+    /// Charcoal action tiles on the light workspace.
+    tile = 0x1c1c1e;
+    /// Text and icons on a dark tile or the accent colour.
+    on_dark = 0xffffff;
+
+    /// Light workspace background.
+    canvas = 0xf5f5f7;
+    /// White content and log cards.
+    sidebar = 0xffffff;
+    drawer = 0xffffff;
+    /// Card borders and dividers.
+    border = 0xe5e5ea;
+    /// Inner chips and recessed controls on light cards.
+    raised = 0xececef;
+    /// Dark body text and muted captions on light.
+    text = 0x111111;
+    text_muted = 0x6e6e73;
+
     accent = 0x5865f2;
-    green = 0x3ba55d;
+    /// Activity progress bar.
+    progress = 0x34c759;
+    green = 0x34c759;
     amber = 0xf0a232;
-    blue = 0x4aa3ff;
-    purple = 0xb377f3;
-    red = 0xda373c;
+    blue = 0x3478f6;
+    purple = 0xaf52de;
+    red = 0xff3b30;
 }
 
+/// Hover tint on a light surface.
 pub fn hover() -> Rgba {
-    rgba(0xffffff0d)
+    rgba(0x0000000d)
 }
 
+/// Hover tint on the dark sidebar or titlebar.
+pub fn nav_hover() -> Rgba {
+    rgba(0xffffff14)
+}
+
+/// A selected card or chip on the light workspace.
 pub fn selected() -> Rgba {
-    rgba(0xffffff1a)
+    rgba(0x5865f21f)
 }
 
 pub const TITLEBAR_HEIGHT: Pixels = px(32.);

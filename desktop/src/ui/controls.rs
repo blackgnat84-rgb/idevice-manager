@@ -64,6 +64,10 @@ pub fn text_button(
         .px_3()
         .rounded_md()
         .bg(background)
+        // Blue primary buttons need light text on the light workspace.
+        .when(background == theme::accent(), |d| {
+            d.text_color(theme::on_dark())
+        })
         .text_size(px(13.))
         .when(enabled, |d| {
             d.hover(|s| s.opacity(0.85))
@@ -86,7 +90,7 @@ impl Render for Tooltip {
             .bg(theme::rail())
             .border_1()
             .border_color(theme::border())
-            .text_color(theme::text())
+            .text_color(theme::on_dark())
             .text_size(px(12.))
             .child(self.0.clone())
     }

@@ -426,6 +426,7 @@ impl Render for RamdiskView {
                                         .rounded_full()
                                         .text_size(px(12.))
                                         .bg(if on { theme::accent() } else { theme::raised() })
+                                        .text_color(if on { theme::on_dark() } else { theme::text() })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.exploit = exploit;
                                             cx.notify();

@@ -173,9 +173,8 @@ impl DeviceInfo {
                 .gap(px(10.))
                 .justify_start()
                 .rounded_lg()
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
+                .bg(theme::tile())
+                .text_color(theme::on_dark())
                 .child(
                     div()
                         .size(px(28.))
@@ -184,12 +183,12 @@ impl DeviceInfo {
                         .items_center()
                         .justify_center()
                         .rounded_md()
-                        .bg(theme::raised())
-                        .child(icon(path, px(16.), theme::text())),
+                        .bg(gpui::rgba(0xffffff1a))
+                        .child(icon(path, px(16.), theme::on_dark())),
                 )
                 .child(div().font_weight(FontWeight::MEDIUM).child(action.label()))
                 .when(enabled, |d| {
-                    d.hover(|s| s.border_color(theme::accent()))
+                    d.hover(|s| s.opacity(0.9))
                         .on_click(move |_, window, cx| request(action, window, cx))
                 })
                 .when(!enabled, |d| {

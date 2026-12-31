@@ -77,22 +77,43 @@ impl LogDrawer {
                     ),
             )
             .child(
-                button("log-clear", "Clear log")
-                    .px_2()
-                    .h(px(24.))
-                    .rounded_md()
-                    .text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::hover()))
-                    .when(count == 0, |d| d.opacity(0.4).tab_stop(false))
-                    .when(count > 0, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| {
-                            this.log.update(cx, |log, cx| {
-                                log.clear();
-                                cx.notify();
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        button("log-copy", "Copy log")
+                            .px_2()
+                            .h(px(24.))
+                            .rounded_md()
+                            .text_color(theme::text_muted())
+                            .hover(|s| s.bg(theme::hover()))
+                            .when(count == 0, |d| d.opacity(0.4).tab_stop(false))
+                            .when(count > 0, |d| {
+                                d.on_click(cx.listener(|this, _, _, cx| {
+                                    let text = this.log.read(cx).text();
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                }))
                             })
-                        }))
-                    })
-                    .child("Clear"),
+                            .child("Copy"),
+                    )
+                    .child(
+                        button("log-clear", "Clear log")
+                            .px_2()
+                            .h(px(24.))
+                            .rounded_md()
+                            .text_color(theme::text_muted())
+                            .hover(|s| s.bg(theme::hover()))
+                            .when(count == 0, |d| d.opacity(0.4).tab_stop(false))
+                            .when(count > 0, |d| {
+                                d.on_click(cx.listener(|this, _, _, cx| {
+                                    this.log.update(cx, |log, cx| {
+                                        log.clear();
+                                        cx.notify();
+                                    })
+                                }))
+                            })
+                            .child("Clear"),
+                    ),
             )
     }
 
@@ -137,7 +158,7 @@ impl LogDrawer {
             None => match devices.restore_outcome() {
                 Some(Ok(done)) => (done.to_string(), None),
                 Some(Err(error)) => (error.to_string(), None),
-                None => ("Idle".into(), None),
+                None => ("Ready".into(), None),
             },
         };
         div()
@@ -168,7 +189,7 @@ impl LogDrawer {
                             div()
                                 .h_full()
                                 .rounded_full()
-                                .bg(theme::accent())
+                                .bg(theme::progress())
                                 .w(relative(fraction.clamp(0.0, 1.0))),
                         )
                     }),

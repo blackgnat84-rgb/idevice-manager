@@ -394,6 +394,15 @@ impl Log {
         });
     }
 
+    /// The whole log as text, for copying.
+    pub fn text(&self) -> String {
+        self.lines
+            .iter()
+            .map(|line| format!("{}  {}", line.source, line.text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn clear(&mut self) {
         self.lines.clear();
     }

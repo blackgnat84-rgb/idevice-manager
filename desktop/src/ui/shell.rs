@@ -400,6 +400,7 @@ impl Shell {
             .items_center()
             .justify_between()
             .bg(theme::rail())
+            .text_color(theme::nav_text())
             .rounded_t(corner)
             .pl(if cfg!(target_os = "macos") {
                 px(80.)
@@ -443,7 +444,7 @@ impl Shell {
             .h(px(20.))
             .px_2()
             .rounded_full()
-            .bg(theme::raised())
+            .bg(theme::nav_active())
             .text_size(px(11.))
             .child(dot(color))
             .child(text)
@@ -462,7 +463,7 @@ impl Shell {
                 .w(px(44.))
                 .h_full()
                 .hover(move |s| s.bg(hover))
-                .child(icon(path, px(14.), theme::text()))
+                .child(icon(path, px(14.), theme::nav_text()))
         };
         let (label, path) = if window.is_maximized() {
             ("Restore window", "icons/restore.svg")
@@ -480,7 +481,7 @@ impl Shell {
                         "Minimize",
                         "icons/minimize.svg",
                         WindowControlArea::Min,
-                        theme::selected(),
+                        theme::nav_hover(),
                     )
                     .on_click(|_, window, _| window.minimize_window()),
                 )
@@ -492,7 +493,7 @@ impl Shell {
                         label,
                         path,
                         WindowControlArea::Max,
-                        theme::selected(),
+                        theme::nav_hover(),
                     )
                     .on_click(|_, window, _| window.zoom_window()),
                 )
@@ -529,6 +530,7 @@ impl Shell {
             .gap_4()
             .p_3()
             .bg(theme::rail())
+            .text_color(theme::nav_muted())
             .child(self.brand())
             .child(nav)
             .child(div().flex_1())
@@ -551,22 +553,34 @@ impl Shell {
                     .justify_center()
                     .rounded_lg()
                     .bg(theme::accent())
-                    .child(icon("icons/flash.svg", px(18.), theme::text())),
+                    .child(icon("icons/flash.svg", px(18.), theme::on_dark())),
             )
             .child(
                 div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("iDevice Manager"),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::nav_text())
+                            .child("iDevice Manager"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::nav_muted())
+                            .child("iOS Utility"),
+                    ),
             )
     }
 
     fn nav_item(&self, tool: Tool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let active = self.tool == tool;
         let color = if active {
-            theme::text()
+            theme::nav_text()
         } else {
-            theme::text_muted()
+            theme::nav_muted()
         };
         button(tool.label(), tool.label())
             .aria_selected(active)
@@ -577,9 +591,9 @@ impl Shell {
             .rounded_lg()
             .text_color(color)
             .when(active, |d| {
-                d.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
+                d.bg(theme::nav_active()).font_weight(FontWeight::MEDIUM)
             })
-            .when(!active, |d| d.hover(|s| s.bg(theme::hover())))
+            .when(!active, |d| d.hover(|s| s.bg(theme::nav_hover())))
             .on_click(cx.listener(move |this, _, _, cx| this.show(tool, cx)))
             .child(icon(tool.icon(), px(16.), color))
             .child(div().flex_1().min_w_0().truncate().child(tool.label()))
@@ -601,9 +615,10 @@ impl Shell {
             .gap_2()
             .p_3()
             .rounded_lg()
-            .bg(theme::inset())
+            .bg(theme::usb_box())
+            .text_color(theme::nav_text())
             .border_1()
-            .border_color(theme::border());
+            .border_color(theme::rail());
         let Some(device) = devices.selected() else {
             return card
                 .child(
@@ -678,10 +693,11 @@ impl Shell {
                             .h(px(22.))
                             .rounded_full()
                             .text_size(px(11.))
+                            .text_color(theme::nav_text())
                             .bg(if active {
                                 theme::accent()
                             } else {
-                                theme::raised()
+                                theme::nav_active()
                             })
                             .hover(|s| s.opacity(0.85))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -706,22 +722,8 @@ impl Shell {
             Tool::Restore => self.restore.clone().into_any_element(),
             Tool::Firmware => self.firmware.clone().into_any_element(),
             Tool::Ramdisk => self.ramdisk.clone().into_any_element(),
-            // "SHSH Blobs & Tools": the vault, then the dependency checklist.
-            Tool::Blobs => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().min_h_0().child(self.blobs.clone()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .border_t_1()
-                        .border_color(theme::border())
-                        .child(self.tools.clone()),
-                )
-                .into_any_element(),
+            Tool::Blobs => self.blobs.clone().into_any_element(),
+            Tool::Dependencies => self.tools.clone().into_any_element(),
         };
         div()
             .flex_1()

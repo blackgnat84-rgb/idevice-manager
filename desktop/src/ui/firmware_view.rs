@@ -285,6 +285,7 @@ impl FirmwareView {
                 .rounded_full()
                 .text_size(px(12.))
                 .bg(if on { theme::accent() } else { theme::raised() })
+                .text_color(if on { theme::on_dark() } else { theme::text() })
                 .hover(|s| s.opacity(0.85))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     f(this);
