@@ -55,7 +55,7 @@ class DevicePoller:
         processes: ProcessManager,
         on_change: Callable[[Snapshot], None] | None = None,
         *,
-        interval: float = 1.5,
+        interval: float = 2,
         scan_usb: Callable[[], UsbScan] | None = None,
     ) -> None:
         self._processes = processes

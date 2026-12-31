@@ -16,16 +16,18 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("iDevice Manager")
-        self.resize(860, 600)
+        self.resize(900, 660)
         self.processes = ProcessManager()
         self.firmware = FirmwareView(self.processes)
         self.devices = DeviceView(self.processes)
         self.devices.firmware_requested.connect(self._find_firmware)
+        self.devices.current_changed.connect(self.firmware.set_connected)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.devices, "Device")
         self.tabs.addTab(self.firmware, "Firmware")
         self.setCentralWidget(self.tabs)
         self.devices.poller.start()
+        self.firmware.load_models()
 
     def _find_firmware(self, product_type: str) -> None:
         self.tabs.setCurrentWidget(self.firmware)

@@ -20,6 +20,7 @@ from idevice_manager.firmware.ipsw_api import (
     Firmware,
     IpswApiError,
     fetch_device,
+    fetch_models,
     is_apple_url,
     parse_device,
 )
@@ -123,6 +124,15 @@ def test_fetch_device(monkeypatch):
             fetch_device("iPad88,8", base_url=base)
     with pytest.raises(IpswApiError, match="not a product type"):
         fetch_device("../x", base_url="http://127.0.0.1:1")
+
+
+def test_fetch_models(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    body = b'[{"name": "iPad", "identifier": "iPad7,3", "boards": []}]'
+    with serve({"/devices": body, "/bad/devices": b"An error occurred."}) as base:
+        assert fetch_models(base_url=base) == {"iPad7,3": "iPad"}
+        with pytest.raises(IpswApiError, match="unexpected response"):
+            fetch_models(base_url=base + "/bad")
 
 
 def test_filename_cannot_escape_directory():

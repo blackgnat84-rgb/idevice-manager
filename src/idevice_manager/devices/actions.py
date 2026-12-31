@@ -1,4 +1,4 @@
-"""Commands that change a device's mode. Blocking: call from a worker thread."""
+"""Commands that restart a device or change its mode. Blocking: call from a worker thread."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ class ActionError(RuntimeError):
     pass
 
 
-def can_enter_recovery(device: Device) -> bool:
+def can_control(device: Device) -> bool:
+    """Whether commands that need a trusted device in normal mode will work."""
     return device.mode is Mode.NORMAL and device.access is Access.READY
 
 
@@ -24,7 +25,7 @@ def can_exit_recovery(device: Device) -> bool:
 
 
 def enter_recovery(processes: ProcessManager, poller: DevicePoller, device: Device) -> None:
-    if not can_enter_recovery(device) or device.udid is None:
+    if not can_control(device) or device.udid is None:
         raise ActionError("the device must be unlocked, trusted and in normal mode")
     with poller.exclusive():
         result = processes.run(
@@ -42,4 +43,23 @@ def exit_recovery(processes: ProcessManager, poller: DevicePoller, device: Devic
     with poller.exclusive():
         processes.run(
             [find_tool("irecovery"), "-i", device.ecid_hex, "-n"], timeout=_TIMEOUT
+        ).check()
+
+
+def reboot(processes: ProcessManager, poller: DevicePoller, device: Device) -> None:
+    _diagnostics(processes, poller, device, "restart")
+
+
+def shut_down(processes: ProcessManager, poller: DevicePoller, device: Device) -> None:
+    _diagnostics(processes, poller, device, "shutdown")
+
+
+def _diagnostics(
+    processes: ProcessManager, poller: DevicePoller, device: Device, command: str
+) -> None:
+    if not can_control(device) or device.udid is None:
+        raise ActionError("the device must be unlocked, trusted and in normal mode")
+    with poller.exclusive():
+        processes.run(
+            [find_tool("idevicediagnostics"), "-u", device.udid, command], timeout=_TIMEOUT
         ).check()

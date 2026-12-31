@@ -48,6 +48,7 @@ class Device:
     udid: str | None = None
     ecid: int | None = None
     product_type: str | None = None
+    hardware_model: str | None = None  # board name, such as J207AP
     name: str | None = None
     serial: str | None = None
     ios_version: str | None = None
@@ -61,12 +62,16 @@ class Device:
         return model_name(self.product_type) or self.product_type or "Unknown device"
 
     @property
+    def mode_label(self) -> str:
+        return f"Pwned {self.mode.value}" if self.pwned else self.mode.value
+
+    @property
     def ecid_hex(self) -> str | None:
         return None if self.ecid is None else f"0x{self.ecid:X}"
 
 
 @functools.cache
-def _models() -> dict[str, dict[str, str]]:
+def _models() -> dict[str, dict]:
     text = resources.files(__package__).joinpath("models.json").read_text(encoding="utf-8")
     return json.loads(text)
 
@@ -75,8 +80,15 @@ def model_name(product_type: str | None) -> str | None:
     return _models()["names"].get(product_type or "")
 
 
-def product_type_for_board(cpid: int, bdid: int) -> str | None:
-    return _models()["boards"].get(f"{cpid:04x}:{bdid:02x}")
+def known_models() -> dict[str, str]:
+    """Every bundled product type and its marketing name."""
+    return dict(_models()["names"])
+
+
+def lookup_board(cpid: int, bdid: int) -> tuple[str | None, str | None]:
+    """Return the product type and hardware model for a chip and board ID."""
+    product, model = _models()["boards"].get(f"{cpid:04x}:{bdid:02x}", (None, None))
+    return product, model
 
 
 # -- normal mode ------------------------------------------------------------
@@ -120,6 +132,7 @@ def device_from_lockdown(
         udid=udid,
         ecid=ecid if isinstance(ecid, int) else None,
         product_type=values.get("ProductType"),
+        hardware_model=values.get("HardwareModel"),
         name=values.get("DeviceName"),
         serial=values.get("SerialNumber"),
         ios_version=values.get("ProductVersion"),
@@ -184,14 +197,15 @@ def _hex(value: str | None) -> int | None:
 def device_from_iboot(mode: Mode, fields: Mapping[str, str], fallback_key: str) -> Device:
     ecid = _hex(fields.get("ECID")) or None
     cpid, bdid = _hex(fields.get("CPID")), _hex(fields.get("BDID"))
-    product = None
+    product = model = None
     if cpid is not None and bdid is not None:
-        product = product_type_for_board(cpid, bdid)
+        product, model = lookup_board(cpid, bdid)
     return Device(
         key=f"{mode.name}:{ecid:x}" if ecid else fallback_key,
         mode=mode,
         ecid=ecid,
         product_type=product or fields.get("PRODUCT"),
+        hardware_model=model or fields.get("MODEL"),
         serial=fields.get("SRNM"),
         pwned=fields.get("PWND"),
     )

@@ -33,6 +33,7 @@ def _devices(args: argparse.Namespace) -> None:
         rows = {
             "Name": device.name,
             "Product type": device.product_type,
+            "Hardware model": device.hardware_model,
             "ECID": device.ecid and f"{device.ecid_hex} ({device.ecid})",
             "Serial number": device.serial,
             "UDID": device.udid,
@@ -42,7 +43,7 @@ def _devices(args: argparse.Namespace) -> None:
             "Battery health": battery and battery.health and f"about {battery.health}%",
             "Pwned": device.pwned,
         }
-        print(f"{device.model_name} [{device.mode.value}]")
+        print(f"{device.model_name} [{device.mode_label}]")
         if device.access is not Access.READY:
             print(f"  {device.access.value}{f': {device.detail}' if device.detail else ''}")
         for label, value in rows.items():

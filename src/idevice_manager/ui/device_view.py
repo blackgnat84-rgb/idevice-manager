@@ -1,4 +1,4 @@
-"""Attached devices, their details and recovery mode buttons."""
+"""Attached devices, their details and control buttons."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Callable
 from PyQt6.QtCore import QObject, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -21,12 +22,11 @@ from ..core.process import ProcessManager
 from ..devices import actions
 from ..devices.info import Access, Battery, Device, Mode
 from ..devices.poller import DevicePoller, Snapshot
+from .colors import MODE_BADGES, PWNED_BADGE
 from .device_icon import device_icon
 from .qt_bridge import BackgroundJob
 
 _NO_DEVICE = "Connect an iPhone, iPad or iPod touch with a USB cable."
-
-
 _LIST_ICON = 36
 _LARGE_ICON = 72
 
@@ -37,6 +37,7 @@ class _Bridge(QObject):
 
 class DeviceView(QWidget):
     firmware_requested = pyqtSignal(str)  # product type
+    current_changed = pyqtSignal(object)  # the selected Device, or None
 
     def __init__(self, processes: ProcessManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -58,14 +59,15 @@ class DeviceView(QWidget):
         font.setPointSizeF(font.pointSizeF() * 1.4)
         font.setBold(True)
         self.title.setFont(font)
+        self.badge = QLabel()
         self.message = QLabel()
         self.message.setWordWrap(True)
         self.fields = {
             name: QLabel()
             for name in (
-                "Mode",
                 "Name",
                 "Product type",
+                "Hardware model",
                 "ECID (hex)",
                 "ECID (decimal)",
                 "Serial number",
@@ -86,33 +88,37 @@ class DeviceView(QWidget):
 
         self.enter_button = QPushButton("Enter recovery mode")
         self.exit_button = QPushButton("Exit recovery mode")
+        self.reboot_button = QPushButton("Reboot")
+        self.shutdown_button = QPushButton("Shut down")
         self.firmware_button = QPushButton("Find firmware")
         self.refresh_button = QPushButton("Refresh")
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
 
-        buttons = QHBoxLayout()
-        for button in (
-            self.enter_button,
-            self.exit_button,
-            self.firmware_button,
-            self.refresh_button,
-        ):
-            buttons.addWidget(button)
-        buttons.addStretch()
-        details = QVBoxLayout()
+        controls = _button_row(
+            self.enter_button, self.exit_button, self.reboot_button, self.shutdown_button
+        )
+        tools = _button_row(self.firmware_button, self.refresh_button)
         heading = QVBoxLayout()
         heading.addWidget(self.title)
+        heading.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignLeft)
         heading.addWidget(self.message)
         header = QHBoxLayout()
         header.addWidget(self.picture)
         header.addLayout(heading, 1)
-        details.addLayout(header)
-        details.addLayout(form)
+        card = QFrame()
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        card_layout = QVBoxLayout(card)
+        card_layout.setSpacing(14)
+        card_layout.addLayout(header)
+        card_layout.addLayout(form)
+        details = QVBoxLayout()
+        details.addWidget(card)
         details.addStretch()
         details.addWidget(self.status)
-        details.addLayout(buttons)
+        details.addLayout(controls)
+        details.addLayout(tools)
         layout = QHBoxLayout(self)
         layout.addWidget(self.list)
         layout.addLayout(details, 1)
@@ -120,6 +126,8 @@ class DeviceView(QWidget):
         self.list.currentRowChanged.connect(self._select_row)
         self.enter_button.clicked.connect(self.enter_recovery)
         self.exit_button.clicked.connect(self.exit_recovery)
+        self.reboot_button.clicked.connect(self.reboot)
+        self.shutdown_button.clicked.connect(self.shut_down)
         self.firmware_button.clicked.connect(self._request_firmware)
         self.refresh_button.clicked.connect(self.poller.refresh)
         self.show_snapshot(Snapshot())
@@ -131,7 +139,7 @@ class DeviceView(QWidget):
         self.list.clear()
         for d in self._devices:
             icon = device_icon(d.product_type, _LIST_ICON, self.palette())
-            self.list.addItem(QListWidgetItem(icon, f"{d.name or d.model_name}\n{d.mode.value}"))
+            self.list.addItem(QListWidgetItem(icon, f"{d.name or d.model_name}\n{d.mode_label}"))
         self.list.setCurrentRow(row)
         self.list.blockSignals(False)
         self._problem = snapshot.problem
@@ -151,6 +159,7 @@ class DeviceView(QWidget):
         if device is None:
             # Keep the last device in mind: it vanishes briefly while changing mode.
             self.picture.hide()
+            self.badge.hide()
             self.title.setText("No device")
             self.message.setText(self._problem or _NO_DEVICE)
             for label in self.fields.values():
@@ -161,11 +170,18 @@ class DeviceView(QWidget):
             self.picture.setPixmap(icon.pixmap(QSize(_LARGE_ICON, _LARGE_ICON)))
             self.picture.show()
             self.title.setText(device.model_name)
+            color = PWNED_BADGE if device.pwned else MODE_BADGES[device.mode.value]
+            self.badge.setText(device.mode_label)
+            self.badge.setStyleSheet(
+                f"background: {color}; color: white; border-radius: 8px; padding: 2px 10px;"
+            )
+            self.badge.show()
             lines = [_access_message(device), self._problem]
             self.message.setText("\n".join(line for line in lines if line))
             for name, value in _describe(device).items():
                 self.fields[name].setText(value or "–")
         self._update_buttons()
+        self.current_changed.emit(device)
 
     def _selected(self) -> Device | None:
         row = self.list.currentRow()
@@ -174,7 +190,9 @@ class DeviceView(QWidget):
     def _update_buttons(self) -> None:
         device = self._selected()
         idle = device is not None and self._job is None
-        self.enter_button.setEnabled(idle and actions.can_enter_recovery(device))
+        controllable = idle and actions.can_control(device)
+        for button in (self.enter_button, self.reboot_button, self.shutdown_button):
+            button.setEnabled(controllable)
         self.exit_button.setEnabled(idle and actions.can_exit_recovery(device))
         self.firmware_button.setEnabled(device is not None and bool(device.product_type))
 
@@ -186,22 +204,38 @@ class DeviceView(QWidget):
     # -- actions -----------------------------------------------------------
 
     def enter_recovery(self) -> None:
-        device = self._selected()
-        if device is None or self._job:
-            return
-        answer = QMessageBox.question(
-            self,
+        self._confirm_and_start(
+            actions.enter_recovery,
             "Enter recovery mode",
-            f"Restart {device.name or device.model_name} into recovery mode? "
-            "It cannot be used normally until it leaves recovery mode. No data is erased.",
+            "Restart {name} into recovery mode? It cannot be used normally until it "
+            "leaves recovery mode. No data is erased.",
+            "Restarting into recovery mode…",
         )
-        if answer == QMessageBox.StandardButton.Yes:
-            self._start(actions.enter_recovery, device, "Restarting into recovery mode…")
 
     def exit_recovery(self) -> None:
         device = self._selected()
         if device is not None and self._job is None:
             self._start(actions.exit_recovery, device, "Restarting into iOS…")
+
+    def reboot(self) -> None:
+        self._confirm_and_start(actions.reboot, "Reboot", "Restart {name} now?", "Restarting…")
+
+    def shut_down(self) -> None:
+        self._confirm_and_start(
+            actions.shut_down,
+            "Shut down",
+            "Shut down {name}? A device on USB power may start again by itself.",
+            "Shutting down…",
+        )
+
+    def _confirm_and_start(self, action: Callable, title: str, question: str, status: str) -> None:
+        device = self._selected()
+        if device is None or self._job:
+            return
+        name = device.name or device.model_name
+        answer = QMessageBox.question(self, title, question.replace("{name}", name))
+        if answer == QMessageBox.StandardButton.Yes:
+            self._start(action, device, status)
 
     def _start(self, action: Callable, device: Device, status: str) -> None:
         self.status.setText(status)
@@ -213,7 +247,7 @@ class DeviceView(QWidget):
 
     def _on_done(self, _result: object) -> None:
         self._job = None
-        self.status.setText("Command sent. The device can take a minute to restart.")
+        self.status.setText("Command sent. The device can take a minute to respond.")
         self._update_buttons()
 
     def _on_failed(self, error: Exception) -> None:
@@ -222,9 +256,17 @@ class DeviceView(QWidget):
         self._update_buttons()
 
 
+def _button_row(*buttons: QPushButton) -> QHBoxLayout:
+    row = QHBoxLayout()
+    for button in buttons:
+        row.addWidget(button)
+    row.addStretch()
+    return row
+
+
 def _access_message(device: Device) -> str | None:
     if device.pwned:
-        return f"Pwned DFU ({device.pwned})"
+        return f"Exploited with {device.pwned}"
     if device.mode is Mode.DFU:
         return "To leave DFU mode, force restart the device with its buttons."
     if device.access is Access.READY:
@@ -244,9 +286,9 @@ def _describe(device: Device) -> dict[str, str | None]:
     if version and device.build:
         version += f" ({device.build})"
     return {
-        "Mode": device.mode.value,
         "Name": device.name,
         "Product type": device.product_type,
+        "Hardware model": device.hardware_model,
         "ECID (hex)": device.ecid_hex,
         "ECID (decimal)": None if device.ecid is None else str(device.ecid),
         "Serial number": device.serial,

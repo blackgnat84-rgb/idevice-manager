@@ -13,7 +13,7 @@ src/idevice_manager/
     info.py             Device model and output parsers
     usb.py              finds recovery and DFU devices
     poller.py           polling thread, publishes snapshots
-    actions.py          enter and exit recovery mode
+    actions.py          recovery mode, reboot and shutdown
     models.json         product names and board IDs, from scripts/update_models.py
   firmware/             no Qt
     ipsw_api.py         ipsw.me v4 client
@@ -27,8 +27,10 @@ src/idevice_manager/
     tunnel.py *         iproxy lifetime and SSH readiness
   ui/                   the only package that imports Qt
     qt_bridge.py        background work to queued Qt signals
-    device_view.py      attached devices and recovery buttons
+    device_view.py      attached devices and control buttons
     device_icon.py      drawn device icons
+    model_combo.py      searchable device picker
+    colors.py           status colours for light and dark themes
     firmware_view.py    firmware table and download panel
     app.py              main window and shutdown
   cli.py                same core, no GUI
@@ -68,6 +70,9 @@ Normal mode uses `idevice_id` and `ideviceinfo`. Recovery and DFU differ by plat
 
 `ideviceinfo` makes an unpaired device show its Trust prompt. If the user declines, the
 poller does not ask again until they press Refresh.
+
+The device selected on the Device tab is copied to the Firmware tab once, when it is
+first seen. After that the user's own choice stays until another device is selected.
 
 Battery health is `NominalChargeCapacity` (or `AppleRawMaxCapacity`) divided by
 `DesignCapacity`. It is an estimate and can differ from the figure in iOS Settings.

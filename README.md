@@ -12,7 +12,7 @@ built; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install aria2 libimobiledevice-utils irecovery usbmuxd
+sudo apt install aria2 libimobiledevice-utils irecovery usbmuxd libxcb-cursor0
 ```
 
 ```bash

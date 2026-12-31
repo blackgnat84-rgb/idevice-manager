@@ -11,16 +11,17 @@ import time
 
 import pytest
 
-from idevice_manager.core.process import ProcessManager
+from idevice_manager.core.process import ProcessError, ProcessManager
 from idevice_manager.devices import actions, usb
 from idevice_manager.devices.info import (
     Access,
     Battery,
     Mode,
     access_from_error,
+    known_models,
+    lookup_board,
     parse_battery,
     parse_plist,
-    product_type_for_board,
 )
 from idevice_manager.devices.poller import DevicePoller
 from idevice_manager.devices.usb import UsbScan, scan_irecovery, scan_sysfs
@@ -32,6 +33,7 @@ ECID = 0x1A2B3C4D5E6F
 INFO = {
     "UniqueChipID": ECID,
     "ProductType": "iPad7,3",
+    "HardwareModel": "J207AP",
     "DeviceName": "Test <b>iPad</b>",
     "SerialNumber": "TESTSERIAL",
     "ProductVersion": "17.7",
@@ -171,8 +173,10 @@ def test_battery_health():
 
 
 def test_model_table():
-    assert product_type_for_board(0x8010, 0x08) == "iPhone9,1"
-    assert product_type_for_board(0xFFFF, 0) is None
+    assert lookup_board(0x8010, 0x08) == ("iPhone9,1", "D10AP")
+    assert lookup_board(0x8003, 0x04) == ("iPhone8,1", "N71mAP")
+    assert lookup_board(0xFFFF, 0) == (None, None)
+    assert known_models()["iPad2,7"] == "iPad mini (Global)"
 
 
 # -- recovery and DFU
@@ -187,8 +191,9 @@ def test_sysfs_finds_every_device(tmp_path):
     recovery, dfu = scan.devices
     assert not scan.normal_present
     assert (recovery.mode, recovery.ecid, recovery.serial) == (Mode.RECOVERY, ECID, "TESTSERIAL")
-    assert recovery.product_type == product_type_for_board(0x8011, 0x04)
+    assert recovery.product_type == "iPad7,3"
     assert (dfu.mode, dfu.product_type, dfu.pwned) == (Mode.DFU, "iPhone9,1", "checkm8")
+    assert (recovery.hardware_model, dfu.mode_label) == ("J207AP", "Pwned DFU")
     assert dfu.ecid_hex == "0xABCDEF"
 
     add_usb(tmp_path, "1-4", "12a8", UDID)
@@ -317,6 +322,21 @@ def test_enter_recovery(tools, make_poller):
         actions.enter_recovery(ProcessManager(), poller, device)
 
 
+def test_reboot_and_shut_down(tools, make_poller):
+    poller = make_poller()
+    (device,) = poller.poll_once().devices
+    tools.write("idevicediagnostics", "echo 'Restarting device.'")
+    actions.reboot(ProcessManager(), poller, device)
+    actions.shut_down(ProcessManager(), poller, device)
+    assert tools.calls("idevicediagnostics")[-2:] == [
+        f"idevicediagnostics -u {UDID} restart",
+        f"idevicediagnostics -u {UDID} shutdown",
+    ]
+    tools.write("idevicediagnostics", "echo 'ERROR: Failed to restart device.'; exit 1")
+    with pytest.raises(ProcessError, match="Failed to restart"):
+        actions.reboot(ProcessManager(), poller, device)
+
+
 def test_exit_recovery_targets_the_right_device(tools, make_poller, tmp_path):
     add_usb(tmp_path / "usb", "1-1", "1281", RECOVERY)
     add_usb(tmp_path / "usb", "1-2", "1227", DFU)
@@ -357,10 +377,16 @@ def test_device_view(tools, tmp_path, monkeypatch):
     window.show()
     pump(lambda: view.fields["Battery"].text() == "81%, charging")
     assert view.fields["ECID (decimal)"].text() == str(ECID)
+    assert view.fields["Hardware model"].text() == "J207AP"
+    assert view.badge.text() == "Normal"
+    assert view.reboot_button.isEnabled() and view.shutdown_button.isEnabled()
+    assert window.firmware.identifier.product_type() == "iPad7,3"
     assert view.enter_button.isEnabled() and not view.exit_button.isEnabled()
     assert view.picture.isVisible() and not view.list.item(0).icon().isNull()
     if path := os.environ.get("IDM_SCREENSHOT_DEVICE"):
         window.grab().save(path)
+
+    window.firmware.identifier.setEditText("iPhone9,1")  # must survive the mode change
 
     # Entering recovery: the device disappears, then returns with the same ECID.
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
@@ -371,15 +397,18 @@ def test_device_view(tools, tmp_path, monkeypatch):
     add_usb(root, "1-0", "1227", DFU)
     add_usb(root, "1-1", "1281", RECOVERY)
     pump(lambda: view.list.count() == 2)
-    pump(lambda: view.fields["Mode"].text() == "Recovery")
+    pump(lambda: view.badge.text() == "Recovery")
     assert view.exit_button.isEnabled() and not view.enter_button.isEnabled()
+
+    assert window.firmware.identifier.product_type() == "iPhone9,1"
+    assert not view.reboot_button.isEnabled()
 
     requested = []
     monkeypatch.setattr(
-        firmware_view.FirmwareView, "fetch", lambda s: requested.append(s.identifier.text())
+        firmware_view.FirmwareView, "fetch", lambda s: requested.append(s.identifier.product_type())
     )
     view.firmware_button.click()
-    assert requested == [product_type_for_board(0x8011, 0x04)]
+    assert requested == ["iPad7,3"]
     assert window.tabs.currentWidget() is window.firmware
     assert set(ui_threads) == {threading.main_thread()}
     window.close()

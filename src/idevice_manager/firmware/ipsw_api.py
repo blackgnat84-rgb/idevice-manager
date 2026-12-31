@@ -84,22 +84,42 @@ def fetch_device(
     """Fetch every IPSW known for ``identifier`` (e.g. ``iPad7,3``). Blocking."""
     if not _IDENTIFIER.fullmatch(identifier):
         raise IpswApiError(f"'{identifier}' is not a product type such as iPad7,3")
-    request = urllib.request.Request(
-        f"{base_url}/device/{identifier}?type=ipsw",
-        headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
-    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.load(response)
+        body = _get(f"{base_url}/device/{identifier}?type=ipsw", timeout)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise IpswApiError(f"ipsw.me does not know the device '{identifier}'") from exc
         raise IpswApiError(f"ipsw.me returned HTTP {exc.code}") from exc
-    except (OSError, http.client.HTTPException) as exc:
-        raise IpswApiError(f"could not reach ipsw.me: {getattr(exc, 'reason', exc)}") from exc
+    try:
+        payload = json.loads(body)
     except ValueError as exc:
         # Unknown devices get HTTP 200 with the plain text "An error occurred."
         raise IpswApiError(
             f"ipsw.me returned no firmware data for '{identifier}'; check the product type"
         ) from exc
     return parse_device(payload)
+
+
+def fetch_models(*, base_url: str = API_BASE, timeout: float = 20) -> dict[str, str]:
+    """Fetch every product type ipsw.me knows and its marketing name. Blocking."""
+    try:
+        payload = json.loads(_get(f"{base_url}/devices", timeout))
+        return {str(item["identifier"]): str(item["name"]) for item in payload}
+    except urllib.error.HTTPError as exc:
+        raise IpswApiError(f"ipsw.me returned HTTP {exc.code}") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise IpswApiError(f"unexpected response from ipsw.me: {exc!r}") from exc
+
+
+def _get(url: str, timeout: float) -> bytes:
+    """Raises HTTPError for error statuses and IpswApiError if unreachable."""
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": _USER_AGENT}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read()
+    except urllib.error.HTTPError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise IpswApiError(f"could not reach ipsw.me: {getattr(exc, 'reason', exc)}") from exc
