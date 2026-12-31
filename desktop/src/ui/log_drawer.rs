@@ -1,36 +1,42 @@
-//! The collapsible terminal panel at the bottom of the window.
+//! The docked Activity Log at the bottom of the workspace.
 
 use gpui::{
-    Context, Entity, IntoElement, Pixels, Render, UniformListScrollHandle, Window, div, prelude::*,
-    px, uniform_list,
+    Context, Entity, IntoElement, Render, UniformListScrollHandle, Window, div, prelude::*, px,
+    relative, uniform_list,
 };
 
-use super::controls::{button, icon, tooltip};
-use crate::state::Log;
+use super::controls::{button, dot};
+use crate::state::{Devices, Log};
 use crate::theme::{self, Fonts};
 
 pub struct LogDrawer {
     log: Entity<Log>,
+    devices: Entity<Devices>,
     fonts: Fonts,
+    /// Collapsed to its header bar when false.
     pub(super) open: bool,
     scroll: UniformListScrollHandle,
-    /// Rounds the bottom right corner to match the window.
-    pub corner: Pixels,
 }
 
 impl LogDrawer {
-    pub fn new(log: Entity<Log>, fonts: Fonts, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        log: Entity<Log>,
+        devices: Entity<Devices>,
+        fonts: Fonts,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&log, |this, _, cx| {
             this.scroll.scroll_to_bottom();
             cx.notify();
         })
         .detach();
+        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         Self {
             log,
+            devices,
             fonts,
-            open: false,
+            open: true,
             scroll: UniformListScrollHandle::default(),
-            corner: px(0.),
         }
     }
 
@@ -43,53 +49,51 @@ impl LogDrawer {
     }
 
     fn header(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let (chevron, label) = if self.open {
-            ("icons/chevron-down.svg", "Hide log")
-        } else {
-            ("icons/chevron-up.svg", "Show log")
-        };
         div()
-            .h(px(30.))
+            .h(px(32.))
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .px_2()
+            .px_3()
             .child(
-                button("log-toggle", label)
+                button("log-toggle", "Activity Log")
                     .aria_expanded(self.open)
                     .gap_2()
-                    .px_2()
                     .h(px(24.))
                     .rounded_md()
                     .hover(|s| s.bg(theme::hover()))
-                    .tooltip(tooltip(format!("{label} (Ctrl+`)")))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
-                    .child(icon(chevron, px(14.), theme::text_muted()))
-                    .child("Log")
+                    .child(dot(theme::green()))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Activity Log"),
+                    )
                     .child(
                         div()
                             .text_color(theme::text_muted())
                             .child(format!("{count} lines")),
                     ),
             )
-            .when(self.open && count > 0, |d| {
-                d.child(
-                    button("log-clear", "Clear log")
-                        .px_2()
-                        .h(px(24.))
-                        .rounded_md()
-                        .text_color(theme::text_muted())
-                        .hover(|s| s.bg(theme::hover()))
-                        .on_click(cx.listener(|this, _, _, cx| {
+            .child(
+                button("log-clear", "Clear log")
+                    .px_2()
+                    .h(px(24.))
+                    .rounded_md()
+                    .text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::hover()))
+                    .when(count == 0, |d| d.opacity(0.4).tab_stop(false))
+                    .when(count > 0, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| {
                             this.log.update(cx, |log, cx| {
                                 log.clear();
                                 cx.notify();
                             })
                         }))
-                        .child("Clear"),
-                )
-            })
+                    })
+                    .child("Clear"),
+            )
     }
 
     fn lines(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -121,6 +125,55 @@ impl LogDrawer {
         .track_scroll(&self.scroll)
         .size_full()
     }
+
+    /// The bottom bar: the restore stage and its progress, or Idle.
+    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let devices = self.devices.read(cx);
+        let (text, fraction) = match devices.restoring() {
+            Some(restoring) => (
+                format!("{}: {}", restoring.title, restoring.stage),
+                restoring.fraction,
+            ),
+            None => match devices.restore_outcome() {
+                Some(Ok(done)) => (done.to_string(), None),
+                Some(Err(error)) => (error.to_string(), None),
+                None => ("Idle".into(), None),
+            },
+        };
+        div()
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .border_t_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .w(px(220.))
+                    .flex_none()
+                    .truncate()
+                    .text_color(theme::text_muted())
+                    .child(text),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(theme::raised())
+                    .when_some(fraction, |d, fraction| {
+                        d.child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(theme::accent())
+                                .w(relative(fraction.clamp(0.0, 1.0))),
+                        )
+                    }),
+            )
+    }
 }
 
 impl Render for LogDrawer {
@@ -128,12 +181,14 @@ impl Render for LogDrawer {
         let count = self.log.read(cx).len();
         div()
             .flex_none()
+            .mx_4()
+            .mb_4()
             .flex()
             .flex_col()
-            .when(self.open, |d| d.h(theme::DRAWER_HEIGHT))
+            .when(self.open, |d| d.h(theme::LOG_HEIGHT))
             .bg(theme::drawer())
-            .rounded_br(self.corner)
-            .border_t_1()
+            .rounded(px(10.))
+            .border_1()
             .border_color(theme::border())
             .text_size(px(12.))
             .child(self.header(count, cx))
@@ -142,8 +197,7 @@ impl Render for LogDrawer {
                     div()
                         .flex_1()
                         .min_h_0()
-                        .px_4()
-                        .pb_2()
+                        .px_3()
                         .font_family(self.fonts.mono.clone())
                         .map(|d| {
                             if count == 0 {
@@ -154,6 +208,7 @@ impl Render for LogDrawer {
                             }
                         }),
                 )
+                .child(self.status_bar(cx))
             })
     }
 }

@@ -54,8 +54,8 @@ is a 41 MB download, so the first listing takes a while. Downloads go to `~/Down
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+1 to Ctrl+6 | Open a tool, in sidebar order |
-| Ctrl+` | Show or hide the log |
+| Ctrl+1 to Ctrl+5 | Open a mode, in sidebar order |
+| Ctrl+` | Collapse or expand the activity log |
 | Esc | Cancel a confirmation |
 | Tab, Shift+Tab | Move between controls |
 | Ctrl+Q | Quit |
@@ -68,7 +68,7 @@ is a 41 MB download, so the first listing takes a while. Downloads go to `~/Down
     src/core/appledb.rs    device, firmware and jailbreak data from api.appledb.dev
     src/core/downloader.rs aria2c downloads, verified by SHA-256 or SHA-1
     src/state.rs           devices and log, shared by the views
-    src/tools.rs           the tools in the sidebar
+    src/tools.rs           the modes in the sidebar
     src/theme.rs           colours, sizes and fonts
     src/ui/                views; they read state and never run tools themselves
 

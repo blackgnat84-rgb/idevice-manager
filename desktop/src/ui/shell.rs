@@ -3,11 +3,10 @@
 use gpui::{
     App, Context, Decorations, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
     MouseButton, Pixels, Render, Rgba, Window, WindowControlArea, actions, div, prelude::*, px,
-    white,
 };
 
 use super::blobs_view::BlobsView;
-use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
+use super::controls::{button, device_color, dot, icon, text_button};
 use super::device_info::DeviceInfo;
 use super::firmware_view::FirmwareView;
 use super::log_drawer::LogDrawer;
@@ -20,7 +19,7 @@ use crate::core::device::Action;
 use crate::core::restore::vault_dir;
 use crate::state::{Devices, Log, Vault};
 use crate::theme::{self, Fonts};
-use crate::tools::{SECTIONS, Tool};
+use crate::tools::{NAV, Tool};
 use tokio::runtime::Handle;
 
 actions!(shell, [Quit, Cancel, ToggleLog, FocusNext, FocusPrevious]);
@@ -174,6 +173,7 @@ impl Shell {
                 .update(cx, |shell, cx| shell.allow_quit(cx))
                 .unwrap_or(true)
         });
+        let drawer = cx.new(|cx| LogDrawer::new(log, devices.clone(), fonts.clone(), cx));
         Self {
             devices,
             device_info,
@@ -183,9 +183,9 @@ impl Shell {
             ramdisk,
             tools,
             confirm: None,
-            drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
+            drawer,
             fonts,
-            tool: Tool::DeviceInfo,
+            tool: Tool::Device,
             demo,
             titlebar_pressed: false,
             quit_blocked: false,
@@ -278,7 +278,7 @@ impl Shell {
     }
 
     fn run(&mut self, action: Action, key: &str, cx: &mut Context<Self>) {
-        self.tool = Tool::DeviceInfo; // shows the result
+        self.tool = Tool::Device; // shows the result
         self.devices.update(cx, |devices, cx| {
             devices.run(action, key);
             cx.notify();
@@ -514,166 +514,51 @@ impl Shell {
             )
     }
 
-    // -- device rail -------------------------------------------------------
-
-    fn device_rail(&self, corner: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let devices = self.devices.read(cx);
-        let selected = devices.selected_index();
-        let entries: Vec<_> = devices
-            .list()
-            .iter()
-            .enumerate()
-            .map(|(ix, device)| {
-                let text = format!("{}, {}", device.display_name(), device.mode_label());
-                (
-                    ix,
-                    device_icon(device),
-                    text,
-                    device_color(device),
-                    device.mode_label(),
-                )
-            })
-            .collect();
-
-        div()
-            .id("device-rail")
-            .w(theme::RAIL_WIDTH)
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .py_2()
-            .bg(theme::rail())
-            .rounded_bl(corner)
-            .overflow_y_scroll()
-            .children(entries.into_iter().map(|(ix, path, text, color, mode)| {
-                self.rail_device(ix, path, text, color, mode, ix == selected, cx)
-            }))
-            .child(
-                button("offline-lookup", "Browse firmware without a device")
-                    .size(px(44.))
-                    .rounded_full()
-                    .bg(theme::sidebar())
-                    .hover(|s| s.bg(theme::raised()))
-                    .tooltip(tooltip("Browse firmware without a device"))
-                    .on_click(cx.listener(|this, _, _, cx| this.show(Tool::Downloader, cx)))
-                    .child(icon("icons/plus.svg", px(20.), theme::green())),
-            )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn rail_device(
-        &self,
-        ix: usize,
-        path: &'static str,
-        text: String,
-        color: Rgba,
-        mode: String,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        div()
-            .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .when(selected, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(8.))
-                        .w(px(4.))
-                        .h(px(28.))
-                        .rounded_r(px(4.))
-                        .bg(white()),
-                )
-            })
-            .child(
-                button(("device", ix), text.clone())
-                    .aria_selected(selected)
-                    .relative()
-                    .size(px(44.))
-                    .rounded_full()
-                    .bg(if selected {
-                        theme::accent()
-                    } else {
-                        theme::raised()
-                    })
-                    .when(!selected, |d| d.hover(|s| s.bg(theme::border())))
-                    .tooltip(tooltip(text))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.devices.update(cx, |devices, cx| {
-                            devices.select(ix);
-                            cx.notify();
-                        })
-                    }))
-                    .child(icon(path, px(22.), theme::text()))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-2.))
-                            .bottom(px(-2.))
-                            .size(px(14.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(theme::rail())
-                            .bg(color),
-                    ),
-            )
-            // Tells several devices apart without hovering.
-            .child(
-                div()
-                    .w_full()
-                    .px_1()
-                    .text_center()
-                    .truncate()
-                    .text_size(px(10.))
-                    .text_color(theme::text_muted())
-                    .child(mode),
-            )
-    }
-
     // -- sidebar -----------------------------------------------------------
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut nav = div()
-            .id("tools")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_2()
-            .py_3()
-            .flex()
-            .flex_col()
-            .gap(px(2.));
-        for (ix, (title, tools)) in SECTIONS.iter().enumerate() {
-            nav = nav.child(
-                div()
-                    .px_2()
-                    .pb_1()
-                    .when(ix > 0, |d| d.pt_4())
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(*title),
-            );
-            for tool in *tools {
-                nav = nav.child(self.nav_item(*tool, cx));
-            }
+        let mut nav = div().flex().flex_col().gap_1();
+        for tool in NAV {
+            nav = nav.child(self.nav_item(*tool, cx));
         }
         div()
             .w(theme::SIDEBAR_WIDTH)
             .flex_none()
             .flex()
             .flex_col()
-            .bg(theme::sidebar())
+            .gap_4()
+            .p_3()
+            .bg(theme::rail())
+            .child(self.brand())
             .child(nav)
-            .child(self.quick_actions(cx))
+            .child(div().flex_1())
+            .child(self.usb_card(cx))
+    }
+
+    fn brand(&self) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px_1()
+            .py_1()
+            .child(
+                div()
+                    .size(px(34.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_lg()
+                    .bg(theme::accent())
+                    .child(icon("icons/flash.svg", px(18.), theme::text())),
+            )
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("iDevice Manager"),
+            )
     }
 
     fn nav_item(&self, tool: Tool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -687,88 +572,157 @@ impl Shell {
             .aria_selected(active)
             .justify_start()
             .gap(px(10.))
-            .h(px(34.))
-            .px_2()
-            .rounded_md()
+            .h(px(38.))
+            .px_3()
+            .rounded_lg()
             .text_color(color)
             .when(active, |d| {
-                d.bg(theme::selected()).font_weight(FontWeight::MEDIUM)
+                d.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
             })
             .when(!active, |d| d.hover(|s| s.bg(theme::hover())))
             .on_click(cx.listener(move |this, _, _, cx| this.show(tool, cx)))
-            .child(icon(tool.icon(), px(18.), color))
+            .child(icon(tool.icon(), px(16.), color))
             .child(div().flex_1().min_w_0().truncate().child(tool.label()))
     }
 
-    fn quick_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Live USB status, and a way to pick between several attached devices.
+    fn usb_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let devices = self.devices.read(cx);
-        let selected = devices.selected();
-        let name = selected
-            .map_or("No device", |d| d.display_name())
-            .to_string();
-        let enabled = |action| selected.is_some_and(|device| devices.can_run(action, device));
-        let reason = |action: Action| match selected {
-            None => "Connect a device first",
-            Some(_) if devices.running().is_some() || devices.restoring().is_some() => {
-                "Wait for the current command to finish"
-            }
-            Some(device) => action.unavailable(device),
-        };
-        let actions = [
-            (Action::EnterRecovery, "icons/recovery.svg"),
-            (Action::ExitRecovery, "icons/exit.svg"),
-            (Action::Reboot, "icons/reboot.svg"),
-        ]
-        .map(|(action, path)| (action, path, enabled(action), reason(action)));
-        let buttons = actions.map(|(action, path, enabled, reason)| {
-            button(action.label(), action.label())
-                .flex_1()
-                .flex_col()
-                .gap_1()
-                .py(px(6.))
-                .rounded_md()
-                .when(enabled, |d| {
-                    d.hover(|s| s.bg(theme::hover())).on_click(
-                        cx.listener(move |this, _, window, cx| this.request(action, window, cx)),
-                    )
-                })
-                .when(!enabled, |d| {
-                    d.opacity(0.4)
-                        .cursor_default()
-                        .tab_stop(false)
-                        .aria_label(format!("{}, unavailable: {reason}", action.label()))
-                        .tooltip(tooltip(reason))
-                })
-                .child(icon(path, px(16.), theme::text()))
+        let selected = devices.selected_index();
+        let others: Vec<_> = devices
+            .list()
+            .iter()
+            .enumerate()
+            .map(|(ix, d)| (ix, device_color(d), d.mode_label()))
+            .collect();
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .bg(theme::inset())
+            .border_1()
+            .border_color(theme::border());
+        let Some(device) = devices.selected() else {
+            return card
                 .child(
                     div()
-                        .w(px(56.))
-                        .text_center()
-                        .text_size(px(11.))
-                        .line_height(px(13.))
-                        .child(action.label()),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(dot(theme::text_muted()))
+                        .child("No Apple device connected"),
                 )
-        });
-        div()
-            .flex_none()
-            .px_2()
-            .py_2()
-            .bg(theme::drawer())
-            .child(
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child("Waiting for USB connection"),
+                );
+        };
+        let soc = device
+            .chip_id()
+            .and_then(crate::core::restore::Chip::from_cpid)
+            .map(|chip| chip.name);
+        let line = |text: String| {
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(theme::text_muted())
+                .font_family(self.fonts.mono.clone())
+                .child(text)
+        };
+        card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(dot(device_color(device)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(
+                            device
+                                .product_type
+                                .clone()
+                                .unwrap_or_else(|| device.model_name().to_string()),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .rounded_full()
+                        .bg(theme::raised())
+                        .text_size(px(11.))
+                        .child(device.mode_label()),
+                ),
+        )
+        .children(soc.map(|soc| line(format!("SoC  {soc}"))))
+        .children(device.ecid.map(|ecid| line(format!("ECID 0x{ecid:X}"))))
+        .when(others.len() > 1, |d| {
+            d.child(
                 div()
-                    .px_2()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate()
-                    .child(name),
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .pt_1()
+                    .children(others.into_iter().map(|(ix, color, mode)| {
+                        let active = ix == selected;
+                        button(("usb-device", ix), format!("Select device {}", ix + 1))
+                            .gap_1()
+                            .px_2()
+                            .h(px(22.))
+                            .rounded_full()
+                            .text_size(px(11.))
+                            .bg(if active {
+                                theme::accent()
+                            } else {
+                                theme::raised()
+                            })
+                            .hover(|s| s.opacity(0.85))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.devices.update(cx, |devices, cx| {
+                                    devices.select(ix);
+                                    cx.notify();
+                                })
+                            }))
+                            .child(dot(color))
+                            .child(mode)
+                    })),
             )
-            .child(div().flex().children(buttons))
+        })
     }
 
     // -- main view ---------------------------------------------------------
 
     fn main_view(&self) -> impl IntoElement {
         let tool = self.tool;
+        let body = match tool {
+            Tool::Device => self.device_info.clone().into_any_element(),
+            Tool::Restore => self.restore.clone().into_any_element(),
+            Tool::Firmware => self.firmware.clone().into_any_element(),
+            Tool::Ramdisk => self.ramdisk.clone().into_any_element(),
+            // "SHSH Blobs & Tools": the vault, then the dependency checklist.
+            Tool::Blobs => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(self.blobs.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .border_t_1()
+                        .border_color(theme::border())
+                        .child(self.tools.clone()),
+                )
+                .into_any_element(),
+        };
         div()
             .flex_1()
             .min_h_0()
@@ -776,37 +730,28 @@ impl Shell {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
                     .flex_none()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .child(icon(tool.icon(), px(20.), theme::text_muted()))
+                    .flex_col()
+                    .gap_1()
+                    .px_6()
+                    .pt_5()
+                    .pb_4()
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::BOLD)
                             .child(tool.label()),
-                    ),
+                    )
+                    .child(div().text_color(theme::text_muted()).child(tool.subtitle())),
             )
-            .child(match tool {
-                Tool::DeviceInfo => self.device_info.clone().into_any_element(),
-                Tool::Restore => self.restore.clone().into_any_element(),
-                Tool::Downloader => self.firmware.clone().into_any_element(),
-                Tool::Diagnostics => self.tools.clone().into_any_element(),
-                Tool::Ramdisk => self.ramdisk.clone().into_any_element(),
-                Tool::Blobs => self.blobs.clone().into_any_element(),
-            })
+            .child(body)
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let corner = corner_radius(window);
-        self.drawer.update(cx, |drawer, _| drawer.corner = corner);
         let content = div()
             .id("shell")
             .track_focus(&self.focus)
@@ -843,7 +788,6 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.device_rail(corner, cx))
                     .child(self.sidebar(cx))
                     .child(
                         div()
@@ -927,15 +871,16 @@ mod tests {
     #[gpui::test]
     async fn keyboard_shortcuts(cx: &mut TestAppContext) {
         let (shell, mut cx) = open_demo(cx).await;
-        cx.simulate_keystrokes("ctrl-4");
+        cx.simulate_keystrokes("ctrl-3");
         shell.read_with(&cx, |shell, _| assert_eq!(shell.tool, Tool::Restore));
 
+        // The activity log is docked open; the shortcut collapses it.
         let open =
             |cx: &VisualTestContext| shell.read_with(cx, |shell, cx| shell.drawer.read(cx).open);
-        assert!(!open(&cx));
-        cx.simulate_keystrokes("ctrl-`");
         assert!(open(&cx));
         cx.simulate_keystrokes("ctrl-`");
         assert!(!open(&cx));
+        cx.simulate_keystrokes("ctrl-`");
+        assert!(open(&cx));
     }
 }

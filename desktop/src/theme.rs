@@ -9,13 +9,19 @@ macro_rules! colors {
 }
 
 colors! {
-    /// Titlebar and device rail.
-    rail = 0x121214;
-    sidebar = 0x1a1a1e;
-    canvas = 0x222226;
-    drawer = 0x141417;
-    raised = 0x2c2c32;
-    border = 0x2e2e34;
+    /// Titlebar and left sidebar.
+    rail = 0x101012;
+    /// Cards and tiles on the canvas.
+    sidebar = 0x1e1e22;
+    /// Main workspace.
+    canvas = 0x161619;
+    /// Activity log.
+    drawer = 0x111113;
+    /// The USB status card and other recessed wells.
+    inset = 0x18181b;
+    /// Active pill, inner chips and buttons.
+    raised = 0x242429;
+    border = 0x2c2c32;
     text = 0xe3e4e8;
     text_muted = 0x9b9ca6;
     accent = 0x5865f2;
@@ -35,9 +41,8 @@ pub fn selected() -> Rgba {
 }
 
 pub const TITLEBAR_HEIGHT: Pixels = px(32.);
-pub const RAIL_WIDTH: Pixels = px(64.);
 pub const SIDEBAR_WIDTH: Pixels = px(220.);
-pub const DRAWER_HEIGHT: Pixels = px(200.);
+pub const LOG_HEIGHT: Pixels = px(188.);
 
 /// Font families that are installed on this system.
 #[derive(Clone)]

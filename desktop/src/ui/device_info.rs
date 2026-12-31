@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClipboardItem, Context, Entity, FontWeight, IntoElement, Render, Rgba, Window, div,
-    prelude::*, px,
+    prelude::*, px, relative,
 };
 
 use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
@@ -105,9 +105,8 @@ impl DeviceInfo {
         }
     }
 
-    fn header(&self, device: &Device, can_shut_down: bool) -> impl IntoElement + use<> {
+    fn header(&self, device: &Device) -> impl IntoElement + use<> {
         let color = device_color(device);
-        let request = self.request.clone();
         div()
             .flex()
             .items_center()
@@ -148,20 +147,64 @@ impl DeviceInfo {
                     ),
             )
             .child(self.refresh_button())
-            .child(
-                text_button(
-                    "shut-down",
-                    "Shut Down",
-                    can_shut_down,
-                    theme::raised(),
-                    move |window, cx| request(Action::ShutDown, window, cx),
+    }
+
+    /// The mode commands as a three-column grid of pill tiles.
+    fn action_tiles(&self, device: &Device, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let devices = self.devices.read(cx);
+        let busy = devices.running().is_some() || devices.restoring().is_some();
+        let tiles = [
+            (Action::EnterRecovery, "icons/recovery.svg"),
+            (Action::ExitRecovery, "icons/exit.svg"),
+            (Action::Reboot, "icons/reboot.svg"),
+            (Action::ShutDown, "icons/close.svg"),
+        ]
+        .map(|(action, path)| {
+            let enabled = devices.can_run(action, device);
+            let reason = if busy {
+                "Wait for the current command to finish"
+            } else {
+                action.unavailable(device)
+            };
+            let request = self.request.clone();
+            button(action.label(), action.label())
+                .h(px(48.))
+                .px_3()
+                .gap(px(10.))
+                .justify_start()
+                .rounded_lg()
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .child(
+                    div()
+                        .size(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(theme::raised())
+                        .child(icon(path, px(16.), theme::text())),
                 )
-                .when(!can_shut_down, |d| {
-                    let reason = Action::ShutDown.unavailable(device);
-                    d.aria_label(format!("Shut Down, unavailable: {reason}"))
+                .child(div().font_weight(FontWeight::MEDIUM).child(action.label()))
+                .when(enabled, |d| {
+                    d.hover(|s| s.border_color(theme::accent()))
+                        .on_click(move |_, window, cx| request(action, window, cx))
+                })
+                .when(!enabled, |d| {
+                    d.opacity(0.4)
+                        .cursor_default()
+                        .tab_stop(false)
+                        .aria_label(format!("{}, unavailable: {reason}", action.label()))
                         .tooltip(tooltip(reason))
-                }),
-            )
+                })
+        });
+        div().flex().flex_wrap().gap_3().children(
+            tiles
+                .into_iter()
+                .map(|tile| div().w(relative(0.315)).flex_none().child(tile.w_full())),
+        )
     }
 
     fn refresh_button(&self) -> impl IntoElement + use<> {
@@ -283,7 +326,8 @@ impl Render for DeviceInfo {
             .gap_4();
         match devices.selected() {
             Some(device) => page
-                .child(self.header(device, devices.can_run(Action::ShutDown, device)))
+                .child(self.header(device))
+                .child(self.action_tiles(device, cx))
                 .children(notes)
                 .child(self.fields(device, extra)),
             None => page.children(notes).child(

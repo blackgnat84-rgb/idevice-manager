@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::compatibility::Generation;
-use super::runner::{Arg, Stage, Step, data_dir, step, text};
+use super::runner::{Arg, Stage, data_dir, step, text};
 use crate::core::device::{Device, Mode};
 
 /// The files to send, in the order they are sent.
@@ -164,7 +164,7 @@ pub fn boot_stage(
 mod tests {
     use super::*;
     use crate::core::device::fakes::{ECID, FakeTools};
-    use crate::core::restore::runner::Job;
+    use crate::core::restore::runner::{Job, Step};
 
     fn folder() -> (tempfile::TempDir, RamdiskFiles) {
         let dir = tempfile::tempdir().unwrap();
