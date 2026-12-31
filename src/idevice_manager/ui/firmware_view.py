@@ -4,17 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QBrush
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QFileDialog,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QTableWidget,
@@ -37,11 +35,15 @@ from ..formatting import format_duration, format_size
 from .colors import INSTALLED, SIGNED, UNSIGNED, themed
 from .model_combo import ModelComboBox
 from .qt_bridge import BackgroundJob
+from .widgets import hbox
 
 _STATUS_COLUMN = 3
 
 
 class FirmwareView(QWidget):
+    log_line = pyqtSignal(str)
+    downloaded = pyqtSignal(object)  # path of a finished IPSW
+
     def __init__(self, processes: ProcessManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._downloader = IpswDownloader(processes)
@@ -74,21 +76,15 @@ class FirmwareView(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.log_toggle = QCheckBox("Show log")
-        self.log = QPlainTextEdit(readOnly=True)
-        self.log.setMaximumBlockCount(5000)
-        self.log.hide()
 
         layout = QVBoxLayout(self)
         layout.addLayout(
-            _row(self.identifier, self.connected_button, self.fetch_button, self.signed_only)
+            hbox(self.identifier, self.connected_button, self.fetch_button, self.signed_only)
         )
         layout.addWidget(self.table, 1)
-        layout.addLayout(_row(QLabel("Save to"), self.folder, self.browse_button))
-        layout.addLayout(_row(self.bar, self.download_button, self.cancel_button))
+        layout.addLayout(hbox(QLabel("Save to"), self.folder, self.browse_button))
+        layout.addLayout(hbox(self.bar, self.download_button, self.cancel_button))
         layout.addWidget(self.status)
-        layout.addWidget(self.log_toggle)
-        layout.addWidget(self.log)
 
         self.identifier.lineEdit().returnPressed.connect(self.fetch)
         self.fetch_button.clicked.connect(self.fetch)
@@ -98,7 +94,6 @@ class FirmwareView(QWidget):
         self.browse_button.clicked.connect(self._browse)
         self.download_button.clicked.connect(self.download)
         self.cancel_button.clicked.connect(self.cancel)
-        self.log_toggle.toggled.connect(self.log.setVisible)
         self._update_buttons()
 
     # -- actions -----------------------------------------------------------
@@ -173,7 +168,7 @@ class FirmwareView(QWidget):
 
     def _start(self, job: BackgroundJob, on_success) -> None:
         job.progress.connect(self._on_progress)
-        job.log.connect(self.log.appendPlainText)
+        job.log.connect(self.log_line)
         job.succeeded.connect(on_success)
         job.failed.connect(self._on_failed)
         self._job = job
@@ -210,6 +205,7 @@ class FirmwareView(QWidget):
         self.bar.setFormat("Complete")
         note = "SHA-1 verified" if result.verified else "not verified, no SHA-1 was published"
         self.status.setText(f"Saved {result.path} ({note})")
+        self.downloaded.emit(result.path)
         self._finish()
 
     def _on_failed(self, error: Exception) -> None:
@@ -282,10 +278,3 @@ class FirmwareView(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Save firmware to", self.folder.text())
         if folder:
             self.folder.setText(folder)
-
-
-def _row(*widgets: QWidget) -> QHBoxLayout:
-    row = QHBoxLayout()
-    for widget in widgets:
-        row.addWidget(widget)
-    return row

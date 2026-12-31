@@ -25,6 +25,7 @@ from ..devices.poller import DevicePoller, Snapshot
 from .colors import MODE_BADGES, PWNED_BADGE
 from .device_icon import device_icon
 from .qt_bridge import BackgroundJob
+from .widgets import hbox
 
 _NO_DEVICE = "Connect an iPhone, iPad or iPod touch with a USB cable."
 _LIST_ICON = 36
@@ -37,6 +38,7 @@ class _Bridge(QObject):
 
 class DeviceView(QWidget):
     firmware_requested = pyqtSignal(str)  # product type
+    busy_changed = pyqtSignal(bool)
     current_changed = pyqtSignal(object)  # the selected Device, or None
 
     def __init__(self, processes: ProcessManager, parent: QWidget | None = None) -> None:
@@ -46,6 +48,7 @@ class DeviceView(QWidget):
         self._current: Device | None = None
         self._problem: str | None = None
         self._job: BackgroundJob | None = None
+        self._locked = False
         self._bridge = _Bridge()
         self._bridge.changed.connect(self.show_snapshot)
         self.poller = DevicePoller(processes, self._bridge.changed.emit)
@@ -96,10 +99,14 @@ class DeviceView(QWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
 
-        controls = _button_row(
-            self.enter_button, self.exit_button, self.reboot_button, self.shutdown_button
+        controls = hbox(
+            self.enter_button,
+            self.exit_button,
+            self.reboot_button,
+            self.shutdown_button,
+            stretch=True,
         )
-        tools = _button_row(self.firmware_button, self.refresh_button)
+        tools = hbox(self.firmware_button, self.refresh_button, stretch=True)
         heading = QVBoxLayout()
         heading.addWidget(self.title)
         heading.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignLeft)
@@ -131,6 +138,10 @@ class DeviceView(QWidget):
         self.firmware_button.clicked.connect(self._request_firmware)
         self.refresh_button.clicked.connect(self.poller.refresh)
         self.show_snapshot(Snapshot())
+
+    @property
+    def busy(self) -> bool:
+        return self._job is not None
 
     def show_snapshot(self, snapshot: Snapshot) -> None:
         self._devices = snapshot.devices
@@ -187,9 +198,14 @@ class DeviceView(QWidget):
         row = self.list.currentRow()
         return self._devices[row] if 0 <= row < len(self._devices) else None
 
+    def set_locked(self, locked: bool) -> None:
+        """Disable device commands while another tab uses the device."""
+        self._locked = locked
+        self._update_buttons()
+
     def _update_buttons(self) -> None:
         device = self._selected()
-        idle = device is not None and self._job is None
+        idle = device is not None and self._job is None and not self._locked
         controllable = idle and actions.can_control(device)
         for button in (self.enter_button, self.reboot_button, self.shutdown_button):
             button.setEnabled(controllable)
@@ -214,7 +230,7 @@ class DeviceView(QWidget):
 
     def exit_recovery(self) -> None:
         device = self._selected()
-        if device is not None and self._job is None:
+        if device is not None and self._job is None and not self._locked:
             self._start(actions.exit_recovery, device, "Restarting into iOS…")
 
     def reboot(self) -> None:
@@ -230,7 +246,7 @@ class DeviceView(QWidget):
 
     def _confirm_and_start(self, action: Callable, title: str, question: str, status: str) -> None:
         device = self._selected()
-        if device is None or self._job:
+        if device is None or self._job or self._locked:
             return
         name = device.name or device.model_name
         answer = QMessageBox.question(self, title, question.replace("{name}", name))
@@ -243,25 +259,20 @@ class DeviceView(QWidget):
         self._job.succeeded.connect(self._on_done)
         self._job.failed.connect(self._on_failed)
         self._update_buttons()
+        self.busy_changed.emit(True)
         self._job.start()
 
     def _on_done(self, _result: object) -> None:
         self._job = None
         self.status.setText("Command sent. The device can take a minute to respond.")
         self._update_buttons()
+        self.busy_changed.emit(False)
 
     def _on_failed(self, error: Exception) -> None:
         self._job = None
         self.status.setText(f"Failed: {error}")
         self._update_buttons()
-
-
-def _button_row(*buttons: QPushButton) -> QHBoxLayout:
-    row = QHBoxLayout()
-    for button in buttons:
-        row.addWidget(button)
-    row.addStretch()
-    return row
+        self.busy_changed.emit(False)
 
 
 def _access_message(device: Device) -> str | None:

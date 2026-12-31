@@ -2,8 +2,6 @@
 
 ## Layout
 
-Files marked `*` are planned.
-
 ```
 src/idevice_manager/
   core/                 no Qt
@@ -20,11 +18,14 @@ src/idevice_manager/
     aria2_parser.py     aria2c readout to progress
     downloader.py       download, resume, verify
   restore/              no Qt
-    restorer.py *       builds and runs idevicerestore commands
-    log_parser.py *     log lines to restore stages
+    ipsw.py             reads an IPSW's manifest
+    ticket.py           extracts the AP ticket from SHSH blobs
+    restorer.py         checks and runs restores
+    log_parser.py       log lines to restore stages
   ramdisk/              no Qt
-    boot.py *           irecovery boot sequence
-    tunnel.py *         iproxy lifetime and SSH readiness
+    files.py            boot files, matched by name
+    boot.py             irecovery boot sequence
+    tunnel.py           iproxy lifetime, SSH readiness, terminal
   ui/                   the only package that imports Qt
     qt_bridge.py        background work to queued Qt signals
     device_view.py      attached devices and control buttons
@@ -32,7 +33,10 @@ src/idevice_manager/
     model_combo.py      searchable device picker
     colors.py           status colours for light and dark themes
     firmware_view.py    firmware table and download panel
-    app.py              main window and shutdown
+    restore_view.py     restore options, confirmation and progress
+    ramdisk_view.py     boot files, boot and SSH tunnel
+    widgets.py          file picker and shared log drawer
+    app.py              main window, tab locking and shutdown
   cli.py                same core, no GUI
 ```
 
@@ -77,13 +81,26 @@ first seen. After that the user's own choice stays until another device is selec
 Battery health is `NominalChargeCapacity` (or `AppleRawMaxCapacity`) divided by
 `DesignCapacity`. It is an estimate and can differ from the figure in iOS Settings.
 
-## Notes for the planned modules
+## Restore
 
-- **`-w` is not an upstream `idevicerestore` option.** Upstream 1.0 has `-T/--ticket`
-  for an AP ticket and `-c/--custom` for custom firmware. If `-w` is required, choose
-  which fork to bundle and detect its options from `--help`.
-- **A saved SHSH blob is not enough for most downgrades.** On 64-bit devices the nonce
-  must match too, and SEP and baseband compatibility limits the usable versions. The UI
-  should explain this before starting.
-- **`irecovery` has no `bootx` option.** It is a device command: `irecovery -c bootx`.
-- **Ramdisk boot** starts from an existing pwned DFU state. Exploit tools stay external.
+- `restorer.prepare()` checks everything first and changes nothing. `Restorer.run()` then
+  runs `idevicerestore -y -P -i <ECID>`.
+- `-y` disables the tool's own downgrade warning, and without an Update variant it falls
+  back to any variant, which may erase. `prepare()` refuses both cases.
+- Stop works until `progress: 1 0.9`, when the device leaves recovery. From then on the
+  process is critical and nothing in the app stops it.
+- **`-T` does not install unsigned firmware.** It only replaces the root ticket sent late
+  in the restore, and Apple must still sign everything else. So a blob is accepted only
+  with `-c`, which skips signing and needs an exploited device and a custom IPSW.
+- `-T` sends the file as it is, so `ticket.py` extracts the bare ticket from `.shsh2`.
+- Upstream has no `-w` option.
+
+## Ramdisk
+
+- The boot order follows idevicerestore's own. After iBSS the device returns in DFU or
+  recovery mode; iBEC needs `go` only in recovery mode.
+- `irecovery -f` exits 0 even when the upload fails, so uploads run with `-v` and must
+  report "completed successfully".
+- Exploit tools stay external. The device must already be in pwned DFU mode.
+- `iproxy` accepts connections whether or not the device answers, so readiness means
+  receiving an SSH banner.

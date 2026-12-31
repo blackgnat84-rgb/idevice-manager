@@ -3,16 +3,17 @@
 Desktop utility for managing iOS devices and firmware on Linux, macOS and Windows.
 Python 3.10+ with a PyQt6 front end, wrapping standard open-source tools.
 
-**Status:** device detection and the firmware downloader are built. Detection has been
-tested only against simulated devices. Restore and ramdisk support are designed but not
-built; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Status:** device detection and firmware downloads have been used with real devices and
+servers. Restore, reboot, shutdown and SSH ramdisk boots have only been tested against
+simulated tools. Back up a device before restoring it. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Setup
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install aria2 libimobiledevice-utils irecovery usbmuxd libxcb-cursor0
+sudo apt install aria2 libimobiledevice-utils irecovery usbmuxd idevicerestore libusbmuxd-tools openssh-client libxcb-cursor0
 ```
 
 ```bash

@@ -43,6 +43,10 @@ class Snapshot:
     problem: str | None = None  # why some devices may be missing
 
 
+class DeviceBusyError(RuntimeError):
+    """Another operation already has exclusive use of the devices."""
+
+
 class _Interrupted(Exception):
     """The poller was stopped or paused in the middle of a cycle."""
 
@@ -99,8 +103,13 @@ class DevicePoller:
 
         Hold this for recovery commands, restores and ramdisk boots. Entering it
         cancels any query in progress and waits for it to stop.
+
+        Raises :class:`DeviceBusyError` rather than waiting for another holder, so
+        that a command clicked during a restore cannot run when the restore ends.
         """
-        with self._exclusive_lock:
+        if not self._exclusive_lock.acquire(blocking=False):
+            raise DeviceBusyError("another operation is using the device")
+        try:
             self._interrupt.set()
             try:
                 with self._cycle_lock:
@@ -109,6 +118,8 @@ class DevicePoller:
                 if not self._stopped.is_set():
                     self._interrupt.clear()
                 self.refresh()
+        finally:
+            self._exclusive_lock.release()
 
     def poll_once(self) -> Snapshot:
         """Run one full cycle on the calling thread. Not for use after start()."""
