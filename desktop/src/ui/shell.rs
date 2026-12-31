@@ -9,6 +9,7 @@ use gpui::{
 use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
 use super::device_info::DeviceInfo;
 use super::log_drawer::LogDrawer;
+use super::restore_view::RestoreView;
 use super::window_frame::{corner_radius, window_frame};
 use crate::core::device::Action;
 use crate::state::{Devices, Log};
@@ -39,6 +40,18 @@ pub fn bind_keys(cx: &mut App) {
     );
 }
 
+/// Refuse to quit while a restore writes to the device, and say why in the log.
+fn allow_quit(devices: &Entity<Devices>, log: &Entity<Log>, cx: &mut App) -> bool {
+    if !devices.read(cx).restore_critical() {
+        return true;
+    }
+    log.update(cx, |log, cx| {
+        log.push("restore", "Wait for the restore to finish before quitting");
+        cx.notify();
+    });
+    false
+}
+
 /// A command waiting for the user to confirm it.
 struct Confirm {
     action: Action,
@@ -49,7 +62,9 @@ struct Confirm {
 
 pub struct Shell {
     devices: Entity<Devices>,
+    log: Entity<Log>,
     device_info: Entity<DeviceInfo>,
+    restore: Entity<RestoreView>,
     drawer: Entity<LogDrawer>,
     confirm: Option<Confirm>,
     fonts: Fonts,
@@ -89,9 +104,16 @@ impl Shell {
                 },
             )
         });
+        let restore = cx.new(|cx| RestoreView::new(devices.clone(), fonts.clone(), cx));
+        // Closing during the critical part of a restore could leave the device unusable.
+        let guard = devices.clone();
+        let log_guard = log.clone();
+        window.on_window_should_close(cx, move |_, cx| allow_quit(&guard, &log_guard, cx));
         Self {
             devices,
             device_info,
+            restore,
+            log: log.clone(),
             confirm: None,
             drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
             fonts,
@@ -284,7 +306,7 @@ impl Shell {
                     .child(self.status_pill(cx)),
             )
             .when(own_controls, |d| {
-                d.child(self.window_controls(window, corner))
+                d.child(self.window_controls(window, corner, cx))
             })
     }
 
@@ -316,7 +338,12 @@ impl Shell {
             .child(text)
     }
 
-    fn window_controls(&self, window: &Window, corner: Pixels) -> impl IntoElement {
+    fn window_controls(
+        &self,
+        window: &Window,
+        corner: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let supported = window.window_controls();
         let control = |id, label, path, area, hover: Rgba| {
             button(id, label)
@@ -368,7 +395,11 @@ impl Shell {
                     theme::red(),
                 )
                 .rounded_tr(corner)
-                .on_click(|_, window, _| window.remove_window()),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if allow_quit(&this.devices, &this.log, cx) {
+                        window.remove_window();
+                    }
+                })),
             )
     }
 
@@ -620,6 +651,7 @@ impl Shell {
             )
             .child(match tool {
                 Tool::DeviceInfo => self.device_info.clone().into_any_element(),
+                Tool::Restore => self.restore.clone().into_any_element(),
                 _ => div()
                     .flex_1()
                     .flex()
@@ -653,7 +685,11 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.answer(false, window, cx)))
-            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                if allow_quit(&this.devices, &this.log, cx) {
+                    cx.quit();
+                }
+            }))
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .size_full()

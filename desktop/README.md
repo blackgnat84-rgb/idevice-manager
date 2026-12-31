@@ -1,8 +1,8 @@
 # iDevice Manager (Rust)
 
 A native rewrite of the Python app in the parent directory, built with
-[GPUI](https://gpui.rs). It detects devices and can restart them or change their mode; the other
-tools are placeholders. Use the Python app until they are ported.
+[GPUI](https://gpui.rs). It detects devices, restarts them or changes their mode, and restores
+firmware. The other tools are placeholders. Use the Python app until they are ported.
 
 ## Build and run
 
@@ -16,8 +16,12 @@ It runs these command-line tools, looking in the directory named by `IDM_TOOLS_D
 then in `PATH`:
 
 ```bash
-sudo apt install libimobiledevice-utils irecovery usbmuxd
+sudo apt install libimobiledevice-utils irecovery usbmuxd idevicerestore
 ```
+
+Restore / Flash also runs `futurerestore` and turdus merula (`turdusra1n`, `turdus_merula`) when
+they are installed; it shows which are missing. It explains surrealra1n and Legacy iOS Kit
+methods but does not run them, because both are interactive menus.
 
 ```bash
 cargo run
@@ -46,6 +50,7 @@ support, the system titlebar appears above the app's own.
 
     src/core/process.rs    finds and runs the command-line tools
     src/core/device/       device model, parsers, USB poller and device commands
+    src/core/restore/      restore advisor, IPSW and blob reading, restore runner
     src/state.rs           devices and log, shared by the views
     src/tools.rs           the tools in the sidebar
     src/theme.rs           colours, sizes and fonts

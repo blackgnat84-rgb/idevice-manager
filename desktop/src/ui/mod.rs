@@ -3,6 +3,7 @@
 mod controls;
 mod device_info;
 mod log_drawer;
+mod restore_view;
 mod shell;
 mod window_frame;
 

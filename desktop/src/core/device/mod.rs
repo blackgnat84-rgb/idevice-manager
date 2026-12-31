@@ -102,6 +102,16 @@ impl Device {
         }
     }
 
+    /// The chip ID of the model, from the bundled board list.
+    pub fn chip_id(&self) -> Option<u32> {
+        let product = self.product_type.as_deref()?;
+        MODELS.boards.iter().find_map(|(board, (p, _))| {
+            (p == product)
+                .then(|| u32::from_str_radix(board.split(':').next()?, 16).ok())
+                .flatten()
+        })
+    }
+
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(self.model_name())
     }

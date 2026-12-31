@@ -37,6 +37,9 @@ fn package(tool: &'static str) -> &'static str {
             "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)"
         }
         "irecovery" => "libirecovery (Debian/Ubuntu: irecovery)",
+        "idevicerestore" => "idevicerestore (Debian/Ubuntu: idevicerestore)",
+        "futurerestore" => "futurerestore (github.com/futurerestore/futurerestore)",
+        "turdusra1n" | "turdus_merula" => "turdus merula (sep.lol)",
         other => other,
     }
 }
@@ -93,10 +96,46 @@ impl Tools {
         tool: &'static str,
         args: impl IntoIterator<Item = A>,
         limit: Duration,
-        mut on_line: impl FnMut(&str),
+        on_line: impl FnMut(&str),
     ) -> Result<Output, Error> {
-        let mut child = Command::new(self.find(tool)?)
+        let mut command = Command::new(self.find(tool)?);
+        command.args(args.into_iter().map(Into::into));
+        execute(command, tool, limit, on_line).await
+    }
+
+    /// For restores: no practical time limit, run in `dir`, and line-buffer the tool's
+    /// output where `stdbuf` exists, because idevicerestore block-buffers its log.
+    pub async fn run_job<A: Into<OsString>>(
+        &self,
+        tool: &'static str,
+        args: impl IntoIterator<Item = A>,
+        dir: &Path,
+        on_line: impl FnMut(&str),
+    ) -> Result<Output, Error> {
+        let path = self.find(tool)?;
+        let mut command = match self.find("stdbuf") {
+            Ok(stdbuf) if cfg!(target_os = "linux") => {
+                let mut command = Command::new(stdbuf);
+                command.arg("-oL").arg(path);
+                command
+            }
+            _ => Command::new(path),
+        };
+        command
             .args(args.into_iter().map(Into::into))
+            .current_dir(dir);
+        execute(command, tool, Duration::from_secs(24 * 3600), on_line).await
+    }
+}
+
+async fn execute(
+    mut command: Command,
+    tool: &'static str,
+    limit: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<Output, Error> {
+    {
+        let mut child = command
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

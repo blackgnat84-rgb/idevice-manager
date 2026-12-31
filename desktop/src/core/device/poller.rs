@@ -14,6 +14,7 @@ use super::parse::{access_from_error, battery, device_from_lockdown, dictionary}
 use super::usb::{SYSFS_USB, UsbScan, scan_irecovery, scan_sysfs};
 use super::{Access, Action, Battery, Device, Mode};
 use crate::core::process::{Error, Output, Tools};
+use crate::core::restore::{Job, Report};
 
 const INTERVAL: Duration = Duration::from_secs(2);
 const QUERY_LIMIT: Duration = Duration::from_secs(10);
@@ -30,13 +31,23 @@ pub struct Snapshot {
 #[derive(Debug)]
 pub enum Event {
     Devices(Snapshot),
-    Log { source: &'static str, text: String },
+    Log {
+        source: &'static str,
+        text: String,
+    },
     Finished(Action, Result<(), String>),
+    RestoreStage {
+        text: String,
+        fraction: Option<f32>,
+        critical: bool,
+    },
+    RestoreFinished(Result<(), String>),
 }
 
 enum Request {
     Refresh,
     Run(Action, Box<Device>),
+    Restore(Box<Job>),
 }
 
 /// Controls the polling task. The task ends when this is dropped.
@@ -67,6 +78,11 @@ impl Poller {
     /// Run a command. Its result arrives as [`Event::Finished`].
     pub fn run(&self, action: Action, device: Device) {
         let _ = self.requests.send(Request::Run(action, Box::new(device)));
+    }
+
+    /// Run a restore stage while polling waits. It ends with [`Event::RestoreFinished`].
+    pub fn restore(&self, job: Job) {
+        let _ = self.requests.send(Request::Restore(Box::new(job)));
     }
 }
 
@@ -110,7 +126,26 @@ impl Task {
                 _ = async { self.cycle().await; sleep(interval).await } => continue,
             };
             let Some(request) = request else { return };
-            if let Request::Run(action, device) = request {
+            if let Request::Restore(job) = request {
+                let events = self.events.clone();
+                let result = job
+                    .run(&self.tools, &mut |report| {
+                        let _ = events.send(match report {
+                            Report::Log(source, text) => Event::Log { source, text },
+                            Report::Stage {
+                                text,
+                                fraction,
+                                critical,
+                            } => Event::RestoreStage {
+                                text,
+                                fraction,
+                                critical,
+                            },
+                        });
+                    })
+                    .await;
+                let _ = self.events.send(Event::RestoreFinished(result));
+            } else if let Request::Run(action, device) = request {
                 let result = action
                     .run(&self.tools, &device, |source, text| {
                         let text = text.to_string();
@@ -310,6 +345,7 @@ mod tests {
         events: UnboundedReceiver<Event>,
         latest: Snapshot,
         log: Vec<String>,
+        restored: Option<Result<(), String>>,
     }
 
     impl Setup {
@@ -332,6 +368,7 @@ mod tests {
                 events,
                 latest: Snapshot::default(),
                 log: Vec::new(),
+                restored: None,
             }
         }
 
@@ -343,6 +380,8 @@ mod tests {
                 Event::Devices(snapshot) => self.latest = snapshot,
                 Event::Log { text, .. } => self.log.push(text),
                 Event::Finished(action, result) => return Some((action, result)),
+                Event::RestoreStage { .. } => {}
+                Event::RestoreFinished(result) => self.restored = Some(result),
             }
             None
         }
@@ -479,6 +518,41 @@ mod tests {
             .write("idevicediagnostics", "echo 'ERROR: nope' >&2; exit 1");
         let result = setup.finish(Action::Reboot, &device).await;
         assert_eq!(result, Err("ERROR: nope".into()));
+    }
+
+    #[tokio::test]
+    async fn restores_run_while_polling_waits() {
+        let mut setup = Setup::new();
+        let device = setup.ready().await;
+        setup.fake.write("idevicerestore", "sleep 0.5; echo DONE");
+        let dir = tempfile::tempdir().unwrap();
+        let ipsw = dir.path().join("fw.ipsw");
+        crate::core::restore::write_test_ipsw(&ipsw, "iPad7,3", "17.7");
+        let info = crate::core::restore::read_ipsw(&ipsw).unwrap();
+        let advice = crate::core::restore::RestoreAdvisor::analyze("iPad7,3", None, None, None);
+        let stage = crate::core::restore::prepare(&crate::core::restore::Request {
+            method: &advice.methods[0],
+            device: &device,
+            attached: 1,
+            ipsw: &ipsw,
+            info: &info,
+            blob: None,
+            erase: true,
+            generation: None,
+        })
+        .unwrap()
+        .remove(0);
+        let (_stop, stop) = tokio::sync::watch::channel(false);
+        setup
+            .poller
+            .restore(crate::core::restore::Job { stage, stop });
+        let before = setup.fake.calls("idevice_id").len();
+        while setup.restored.is_none() {
+            setup.next().await;
+        }
+        assert_eq!(setup.restored, Some(Ok(())));
+        // At most one poll that was already under way.
+        assert!(setup.fake.calls("idevice_id").len() <= before + 1);
     }
 
     #[tokio::test]

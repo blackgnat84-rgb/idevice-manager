@@ -4,8 +4,20 @@ use std::collections::VecDeque;
 
 use gpui::{Context, Entity, SharedString};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 
 use crate::core::device::{Access, Action, Battery, Device, Event, Mode, Poller, Snapshot};
+use crate::core::restore::{Job, Stage};
+
+/// A restore stage that is running.
+pub struct Restoring {
+    pub title: &'static str,
+    pub stage: String,
+    pub fraction: Option<f32>,
+    /// Stopping now could leave the device half written.
+    pub critical: bool,
+    stop: watch::Sender<bool>,
+}
 
 /// Connected devices and the one the tools act on.
 #[derive(Default)]
@@ -16,6 +28,8 @@ pub struct Devices {
     running: Option<Action>,
     /// How the last command ended.
     outcome: Option<Result<SharedString, SharedString>>,
+    restoring: Option<Restoring>,
+    restore_outcome: Option<Result<SharedString, SharedString>>,
     /// Missing in demo mode.
     poller: Option<Poller>,
 }
@@ -161,7 +175,54 @@ impl Devices {
     }
 
     pub fn can_run(&self, action: Action, device: &Device) -> bool {
-        self.running.is_none() && action.allowed(device)
+        self.running.is_none() && self.restoring.is_none() && action.allowed(device)
+    }
+
+    pub fn restoring(&self) -> Option<&Restoring> {
+        self.restoring.as_ref()
+    }
+
+    pub fn restore_outcome(&self) -> Option<&Result<SharedString, SharedString>> {
+        self.restore_outcome.as_ref()
+    }
+
+    /// Whether quitting now could leave the device half written.
+    pub fn restore_critical(&self) -> bool {
+        self.restoring.as_ref().is_some_and(|r| r.critical)
+    }
+
+    pub fn start_restore(&mut self, stage: Stage) {
+        if self.running.is_some() || self.restoring.is_some() {
+            self.restore_outcome = Some(Err("Wait for the current command to finish".into()));
+            return;
+        }
+        let Some(poller) = &self.poller else {
+            self.restore_outcome = Some(Ok("Demo device: nothing was started".into()));
+            return;
+        };
+        let (stop, receiver) = watch::channel(false);
+        self.restoring = Some(Restoring {
+            title: stage.title,
+            stage: "Starting".into(),
+            fraction: None,
+            critical: false,
+            stop,
+        });
+        self.restore_outcome = None;
+        poller.restore(Job {
+            stage,
+            stop: receiver,
+        });
+    }
+
+    /// Stop the restore, unless it has started writing to the device.
+    pub fn stop_restore(&mut self) {
+        if let Some(restoring) = &self.restoring
+            && !restoring.critical
+        {
+            let _ = restoring.stop.send(true);
+            restoring_stage(&mut self.restoring, "Stopping…");
+        }
     }
 
     /// Run a command on the device with this key, if it is still attached and ready.
@@ -196,6 +257,28 @@ impl Devices {
                 self.update(snapshot);
             }
             Event::Log { source, text } => log.push(source, text),
+            Event::RestoreStage {
+                text,
+                fraction,
+                critical,
+            } => {
+                if let Some(restoring) = &mut self.restoring {
+                    restoring.stage = text;
+                    restoring.fraction = fraction.or(restoring.fraction);
+                    restoring.critical = critical;
+                }
+            }
+            Event::RestoreFinished(result) => {
+                let title = self.restoring.take().map_or("Restore", |r| r.title);
+                self.restore_outcome = Some(match result {
+                    Ok(()) => Ok(format!("{title}: finished").into()),
+                    Err(error) => {
+                        let text = SharedString::from(format!("{title} failed: {error}"));
+                        log.push("restore", text.clone());
+                        Err(text)
+                    }
+                });
+            }
             Event::Finished(action, result) => {
                 self.running = None;
                 let label = action.label();
@@ -238,6 +321,12 @@ impl Devices {
         if follow {
             self.chosen = Some((device.key.clone(), device.ecid));
         }
+    }
+}
+
+fn restoring_stage(restoring: &mut Option<Restoring>, text: &str) {
+    if let Some(restoring) = restoring {
+        restoring.stage = text.into();
     }
 }
 
