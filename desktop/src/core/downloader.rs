@@ -117,6 +117,18 @@ pub async fn download(
         // Already downloaded and checked: its name says so.
         return Ok(final_path);
     }
+    if let (Some(size), Some(free)) = (file.size, free_space(dir)) {
+        // Partial files are sparse, so count only the blocks already on disk.
+        let needed = size.saturating_sub(on_disk(&part));
+        if needed > free {
+            return Err(format!(
+                "Not enough space in {}: {:.1} GB needed, {:.1} GB free",
+                dir.display(),
+                needed as f64 / 1e9,
+                free as f64 / 1e9
+            ));
+        }
+    }
     let args = [
         "--no-conf",
         "--max-connection-per-server=16",
@@ -186,6 +198,35 @@ pub async fn download(
     }
     std::fs::rename(&part, &final_path).map_err(|e| format!("Cannot rename the download: {e}"))?;
     Ok(final_path)
+}
+
+#[cfg(unix)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid C string and a zeroed struct for statvfs to fill.
+    (unsafe { libc::statvfs(path.as_ptr(), &mut stat) } == 0)
+        .then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// shortcut: no free-space check on Windows; add GetDiskFreeSpaceExW if it matters there.
+#[cfg(not(unix))]
+fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+fn on_disk(path: &Path) -> u64 {
+    let Ok(metadata) = path.metadata() else {
+        return 0;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        metadata.blocks() * 512
+    }
+    #[cfg(not(unix))]
+    metadata.len()
 }
 
 fn expected_hash(file: &FirmwareFile) -> Option<(&'static str, String)> {
@@ -405,6 +446,13 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("SHA-1 mismatch"));
         assert!(!dir.path().join("fw.ipsw.part").exists() && !path.exists());
+
+        let mut huge = firmware(None);
+        huge.size = Some(u64::MAX / 2);
+        let error = download(&fake.tools(), &huge, dir.path(), |_| {}, |_| {})
+            .await
+            .unwrap_err();
+        assert!(error.contains("Not enough space"));
 
         let mut bad = firmware(None);
         bad.url = "https://example.com/fw.ipsw".into();

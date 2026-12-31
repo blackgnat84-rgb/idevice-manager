@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnimationExt, App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    Render, Rgba, UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    Render, Rgba, UniformListScrollHandle, Window, deferred, div, prelude::*, px, relative,
+    uniform_list,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
@@ -344,6 +345,8 @@ impl FirmwareView {
         };
         let field = div()
             .id("device-search")
+            .role(gpui::Role::SearchInput)
+            .aria_label("Search models by name or identifier")
             .track_focus(&self.search)
             .tab_index(0)
             .flex_1()
@@ -401,6 +404,7 @@ impl FirmwareView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::sidebar())
+                    .shadow_lg()
                     .children(self.matches().into_iter().enumerate().map(
                         |(ix, (product, name))| {
                             button(("suggestion", ix), format!("{name} ({product})"))
@@ -416,11 +420,14 @@ impl FirmwareView {
                     ))
             });
         div()
-            .flex()
-            .flex_col()
-            .gap_1()
+            .relative()
             .child(div().flex().gap_2().child(field).child(use_connected))
-            .children(suggestions)
+            // Floats over the filters and list instead of pushing them down.
+            .children(
+                suggestions.map(|list| {
+                    deferred(list.occlude().absolute().top(px(36.)).left_0().right_0())
+                }),
+            )
     }
 
     fn status(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -438,7 +445,12 @@ impl FirmwareView {
                             .flex()
                             .justify_between()
                             .gap_2()
-                            .child(div().truncate().child(download.name.clone()))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("{} → ~/Downloads", download.name)),
+                            )
                             .child(
                                 button("stop-download", "Stop download")
                                     .px_3()

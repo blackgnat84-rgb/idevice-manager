@@ -357,48 +357,26 @@ impl RestoreView {
             }
             for (ix, method) in entries {
                 let selected = chosen == Some(ix);
-                let mut badges = Vec::new();
-                let mut add = |text: String, color, explanation: &'static str| {
-                    let id = SharedString::from(format!("badge-{ix}-{}", badges.len()));
-                    badges.push(badge(text, color).id(id).tooltip(tooltip(explanation)));
-                };
-                if advice.recommended == Some(ix) {
-                    add(
-                        "Recommended".into(),
-                        theme::green(),
-                        "The best fit for this device and firmware.",
-                    );
-                }
-                if method.needs_blob {
-                    add(
-                        "SHSH blob".into(),
-                        theme::amber(),
-                        "A signing ticket (.shsh2) saved for this exact device and version. Blobs can only be saved while Apple still signs that version.",
-                    );
-                }
-                if method.needs_pwned_dfu {
-                    add(
-                        "Pwned DFU".into(),
-                        theme::amber(),
-                        "The device must be in DFU mode with a bootrom exploit applied first, for example checkm8.",
-                    );
-                }
-                if let Some(hardware) = method.hardware {
-                    add(
-                        format!("Needs {hardware}"),
-                        theme::red(),
-                        "This chip can only be exploited with extra USB hardware.",
-                    );
-                }
-                if !method.runs_here() {
-                    add(
-                        "Guide only".into(),
-                        theme::text_muted(),
-                        "This app explains this method but does not run it.",
-                    );
-                }
+                let badges: Vec<_> = labels(method, advice.recommended == Some(ix))
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, (text, color, explanation))| {
+                        let id = SharedString::from(format!("badge-{ix}-{n}"));
+                        badge(text, color).id(id).tooltip(tooltip(explanation))
+                    })
+                    .collect();
                 list = list.child(
                     button(("method", ix), method.title.clone())
+                        .aria_label(
+                            std::iter::once(method.title.clone())
+                                .chain(
+                                    labels(method, advice.recommended == Some(ix))
+                                        .into_iter()
+                                        .map(|(text, _, why)| format!("{text}: {why}")),
+                                )
+                                .collect::<Vec<_>>()
+                                .join(". "),
+                        )
                         .aria_selected(selected)
                         .flex_col()
                         .items_start()
@@ -449,6 +427,20 @@ impl RestoreView {
                     "Missing"
                 }))
         });
+        // The badges' explanations, readable without hovering.
+        let needs = labels(method, false).into_iter().map(|(text, color, why)| {
+            div()
+                .flex()
+                .gap_2()
+                .child(div().flex_none().child(badge(text, color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(theme::text_muted())
+                        .child(why),
+                )
+        });
         let notes = method.notes.iter().map(|note| {
             div()
                 .flex()
@@ -463,6 +455,7 @@ impl RestoreView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(method.title.clone()),
             )
+            .child(div().flex().flex_col().gap_1().children(needs))
             .child(div().flex().flex_col().gap_1().children(notes))
             .when(method.runs_here(), |d| {
                 d.child(div().flex().gap_4().children(tools))
@@ -659,6 +652,39 @@ impl Render for RestoreView {
                 ),
         )
     }
+}
+
+/// The badges of a method: text, colour and a one-sentence explanation.
+fn labels(method: &Method, recommended: bool) -> Vec<(String, Rgba, &'static str)> {
+    let mut labels = Vec::new();
+    if recommended {
+        labels.push((
+            "Recommended".into(),
+            theme::green(),
+            "The best fit for this device and firmware.",
+        ));
+    }
+    if method.needs_blob {
+        labels.push(("SHSH blob".into(), theme::amber(), "A signing ticket (.shsh2) saved for this exact device and version. Blobs can only be saved while Apple still signs that version."));
+    }
+    if method.needs_pwned_dfu {
+        labels.push(("Pwned DFU".into(), theme::amber(), "The device must be in DFU mode with a bootrom exploit applied first, for example checkm8."));
+    }
+    if let Some(hardware) = method.hardware {
+        labels.push((
+            format!("Needs {hardware}"),
+            theme::red(),
+            "This chip can only be exploited with extra USB hardware.",
+        ));
+    }
+    if !method.runs_here() {
+        labels.push((
+            "Guide only".into(),
+            theme::text_muted(),
+            "This app explains this method but does not run it.",
+        ));
+    }
+    labels
 }
 
 fn card() -> Div {

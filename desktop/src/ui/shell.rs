@@ -709,6 +709,7 @@ impl Shell {
                     d.opacity(0.4)
                         .cursor_default()
                         .tab_stop(false)
+                        .aria_label(format!("{}, unavailable: {reason}", action.label()))
                         .tooltip(tooltip(reason))
                 })
                 .child(icon(path, px(16.), theme::text()))

@@ -157,7 +157,9 @@ impl DeviceInfo {
                     move |window, cx| request(Action::ShutDown, window, cx),
                 )
                 .when(!can_shut_down, |d| {
-                    d.tooltip(tooltip(Action::ShutDown.unavailable(device)))
+                    let reason = Action::ShutDown.unavailable(device);
+                    d.aria_label(format!("Shut Down, unavailable: {reason}"))
+                        .tooltip(tooltip(reason))
                 }),
             )
     }
@@ -243,8 +245,16 @@ impl Render for DeviceInfo {
             Some(Err(text)) => notes.push((theme::red(), text.to_string())),
             None => {}
         }
-        if let Some(text) = devices.selected().and_then(status_message) {
-            notes.push((theme::amber(), text));
+        if let Some(device) = devices.selected()
+            && let Some(text) = status_message(device)
+        {
+            // Being exploited is a state, not a warning.
+            let color = if device.pwned.is_some() {
+                theme::purple()
+            } else {
+                theme::amber()
+            };
+            notes.push((color, text));
         }
         if let Some(problem) = devices.problem() {
             notes.extend(problem.lines().map(|line| (theme::red(), line.to_string())));

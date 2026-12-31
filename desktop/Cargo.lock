@@ -2793,6 +2793,7 @@ dependencies = [
  "flate2",
  "gpui",
  "gpui_platform",
+ "libc",
  "plist",
  "reqwest",
  "rfd",
