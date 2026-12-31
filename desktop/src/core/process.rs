@@ -72,6 +72,16 @@ pub const KNOWN_TOOLS: &[(&str, &str, &str)] = &[
         "Open SSH Terminal",
         "sudo apt install openssh-client",
     ),
+    (
+        "gaster",
+        "Pwned DFU on A7 to A11 (checkm8)",
+        "https://github.com/0x7ff/gaster",
+    ),
+    (
+        "ipwndfu",
+        "Pwned DFU, alternative to gaster",
+        "https://github.com/axi0mX/ipwndfu",
+    ),
     ("aria2c", "Firmware downloads", "sudo apt install aria2"),
     (
         "idevicerestore",

@@ -72,6 +72,8 @@ pub struct Device {
     pub battery: Option<Battery>,
     /// The exploit named by a device in pwned DFU mode.
     pub pwned: Option<String>,
+    /// In DFU mode without a bootrom tag: running a pwned iBSS, as in kDFU mode.
+    pub kdfu: bool,
 }
 
 impl Device {
@@ -91,6 +93,7 @@ impl Device {
             activation: None,
             battery: None,
             pwned: None,
+            kdfu: false,
         }
     }
 
@@ -119,8 +122,14 @@ impl Device {
     pub fn mode_label(&self) -> String {
         match self.pwned {
             Some(_) => format!("Pwned {}", self.mode.label()),
+            None if self.kdfu => "kDFU".into(),
             None => self.mode.label().to_string(),
         }
+    }
+
+    /// Ready to take unsigned boot files: pwned DFU or kDFU.
+    pub fn exploited(&self) -> bool {
+        self.mode == Mode::Dfu && (self.pwned.is_some() || self.kdfu)
     }
 }
 

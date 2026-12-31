@@ -33,6 +33,8 @@ pub(super) enum Check {
     /// It can exit with 0 after a failure, so only its last words count.
     Futurerestore,
     ExitCode,
+    /// `irecovery -q` names an exploit.
+    Pwned,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -430,6 +432,19 @@ impl Job {
                 if output.ok() && output.stdout.iter().any(|l| l.ends_with("DONE")) => {}
             Check::Futurerestore if lines().any(|l| l.trim() == "Done: restoring succeeded!") => {}
             Check::ExitCode if output.ok() => {}
+            Check::Pwned => {
+                let pwned = |l: &String| {
+                    l.strip_prefix("PWND:")
+                        .is_some_and(|v| !v.trim().is_empty())
+                };
+                if !(output.ok() && output.stdout.iter().any(pwned)) {
+                    return Err(
+                        "The device is still not in pwned DFU mode. Force restart it into \
+                                DFU mode and try again."
+                            .into(),
+                    );
+                }
+            }
             _ => {
                 // The first error is the cause; later ones are its consequences.
                 let error = lines().find_map(|line| {

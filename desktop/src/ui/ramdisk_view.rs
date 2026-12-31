@@ -8,7 +8,7 @@ use tokio::runtime::Handle;
 use super::controls::{button, dot, text_button};
 use crate::core::device::{Device, Mode};
 use crate::core::process::Tools;
-use crate::core::restore::{Chip, RamdiskFiles, boot_stage};
+use crate::core::restore::{Chip, Exploit, Generation, RamdiskFiles, boot_stage, can_pwn};
 use crate::state::Devices;
 use crate::theme::{self, Fonts};
 
@@ -31,6 +31,9 @@ pub struct RamdiskView {
     fonts: Fonts,
     files: RamdiskFiles,
     tunnel: Option<tokio::process::Child>,
+    exploit: Exploit,
+    /// A boot this view started; the tunnel opens once it has finished.
+    boot_started: bool,
     message: Option<(Rgba, String)>,
 }
 
@@ -41,8 +44,22 @@ impl RamdiskView {
         fonts: Fonts,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        cx.observe(&devices, |this, devices, cx| {
+            let devices = devices.read(cx);
+            let finished = this.boot_started && devices.restoring().is_none();
+            let succeeded = matches!(devices.restore_outcome(), Some(Ok(_)));
+            if finished {
+                this.boot_started = false;
+                if succeeded && this.tunnel.is_none() {
+                    this.toggle_tunnel(cx);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
+            exploit: Exploit::Gaster,
+            boot_started: false,
             devices,
             runtime,
             fonts,
@@ -96,13 +113,15 @@ impl RamdiskView {
         let Some(device) = devices.selected().cloned() else {
             return;
         };
-        let generation = device
-            .chip_id()
-            .and_then(Chip::from_cpid)
-            .map(|c| c.generation);
-        match boot_stage(&self.files, &device, generation) {
+        match boot_stage(
+            &self.files,
+            &device,
+            generation(Some(&device)),
+            self.exploit,
+        ) {
             Ok(stage) => {
                 self.message = None;
+                self.boot_started = true;
                 self.devices.update(cx, |devices, cx| {
                     devices.start_restore(stage);
                     cx.notify();
@@ -157,31 +176,102 @@ impl RamdiskView {
     }
 }
 
-fn readiness(device: Option<&Device>) -> (Rgba, String) {
-    match device {
-        None => (
-            theme::red(),
-            "Connect a device in pwned DFU or kDFU mode.".into(),
-        ),
-        Some(d) if d.mode == Mode::Dfu && d.pwned.is_some() => (
+fn generation(device: Option<&Device>) -> Option<Generation> {
+    device?
+        .chip_id()
+        .and_then(Chip::from_cpid)
+        .map(|chip| chip.generation)
+}
+
+/// The status badge and what to do next.
+fn readiness(device: Option<&Device>, pwnable: bool) -> (Rgba, &'static str, String) {
+    let Some(d) = device else {
+        return (
+            theme::text_muted(),
+            "No device",
+            "Connect the device over USB.".into(),
+        );
+    };
+    match d.mode {
+        Mode::Dfu if d.exploited() => (
             theme::green(),
-            format!(
-                "Ready: pwned DFU ({})",
-                d.pwned.as_deref().unwrap_or_default()
-            ),
+            "Pwned DFU / kDFU Ready",
+            match &d.pwned {
+                Some(exploit) => format!("Pwned with {exploit}. The ramdisk can be booted."),
+                None => "Running a pwned iBSS (kDFU). The ramdisk can be booted.".into(),
+            },
         ),
-        Some(d) if d.mode == Mode::Dfu => (
+        Mode::Dfu if pwnable => (
             theme::amber(),
-            "In DFU mode, but not reported as pwned. Continue only if it is in kDFU mode.".into(),
+            "Standard DFU",
+            "Booting pwns it first with the exploit chosen below, then checks that it worked."
+                .into(),
         ),
-        Some(d) => (
-            theme::red(),
-            format!(
-                "The device is in {} mode. Put it in pwned DFU first (gaster or ipwndfu), or kDFU on 32-bit devices.",
-                d.mode_label()
-            ),
+        Mode::Dfu => (
+            theme::amber(),
+            "Standard DFU",
+            "This chip cannot be pwned from here. Use one of the ways below.".into(),
+        ),
+        Mode::Normal => (
+            theme::blue(),
+            "Normal Mode",
+            if pwnable {
+                "Put the device in DFU mode with its buttons.".into()
+            } else {
+                "Enter kDFU mode from the jailbroken device, as described below.".into()
+            },
+        ),
+        _ => (
+            theme::blue(),
+            "Recovery Mode",
+            if pwnable {
+                "Put the device in DFU mode with its buttons.".into()
+            } else {
+                "Start the device normally, then enter kDFU mode as described below.".into()
+            },
         ),
     }
+}
+
+/// For A4 to A6: this app cannot pwn them, so the device has to be prepared first.
+fn kdfu_card() -> gpui::Div {
+    let step = |n: &'static str, text: &'static str| {
+        div()
+            .flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(16.))
+                    .flex_none()
+                    .text_color(theme::text_muted())
+                    .child(n),
+            )
+            .child(div().flex_1().min_w_0().child(text))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_4()
+        .rounded_lg()
+        .bg(theme::sidebar())
+        .border_1()
+        .border_color(theme::border())
+        .child(div().font_weight(FontWeight::SEMIBOLD).child("Prepare a 32-bit device"))
+        .child(step("1.", "Jailbreak the device and install OpenSSH from Cydia (and Dropbear on iOS 10)."))
+        .child(step(
+            "2.",
+            "Enter kDFU mode: open kDFUApp on the device and tap Enter kDFU, or run Legacy iOS \
+             Kit's ./restore.sh --kdfu on this computer, which does it over SSH.",
+        ))
+        .child(step(
+            "3.",
+            "The screen turns black. Unplug and replug the cable if asked. Boot ramdisk unlocks \
+             by itself once the device shows up in kDFU mode.",
+        ))
+        .child(div().text_size(px(12.)).text_color(theme::text_muted()).child(
+            "Without a jailbreak: pwned DFU with a checkm8-a5 board (A5) or ipwnder (A6) also works.",
+        ))
 }
 
 impl Render for RamdiskView {
@@ -192,8 +282,13 @@ impl Render for RamdiskView {
         let restoring = devices.restoring().map(|r| (r.title, r.stage.clone()));
         let outcome = devices.restore_outcome().cloned();
         let busy = restoring.is_some();
-        let (color, ready) = readiness(device.as_ref());
-        let can_boot = device.as_ref().is_some_and(|d| d.mode == Mode::Dfu) && !busy;
+        let pwnable = can_pwn(generation(device.as_ref()));
+        let (color, badge, ready) = readiness(device.as_ref(), pwnable);
+        let exploited = device.as_ref().is_some_and(Device::exploited);
+        let in_dfu = device.as_ref().is_some_and(|d| d.mode == Mode::Dfu);
+        let can_boot = in_dfu && (exploited || pwnable) && !busy;
+        let needs_pwn = in_dfu && !exploited && pwnable;
+        let show_kdfu = device.is_some() && !exploited && !pwnable;
         let card = || {
             div()
                 .flex()
@@ -270,7 +365,28 @@ impl Render for RamdiskView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(card().flex_row().items_center().gap_2().child(dot(color)).child(div().flex_1().child(ready)))
+            .child(
+                card()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(color)
+                            .text_color(color)
+                            .text_size(px(12.))
+                            .child(dot(color))
+                            .child(badge),
+                    )
+                    .child(div().flex_1().min_w_0().child(ready)),
+            )
+            .when(show_kdfu, |d| d.child(kdfu_card()))
             .children(status.map(|(color, text)| {
                 div().flex().items_center().gap_2().child(dot(color)).child(div().flex_1().child(text))
             }))
@@ -288,13 +404,53 @@ impl Render for RamdiskView {
                     .child(div().text_size(px(12.)).text_color(theme::text_muted()).child(
                         "Use files built for this exact model, for example with SSHRD_Script or Legacy iOS Kit. They are sent in the order shown.",
                     ))
-                    .child(div().flex().child(text_button("boot", "Boot ramdisk", can_boot, theme::accent(), act(Self::boot)))),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(text_button(
+                                "boot",
+                                if needs_pwn { "Pwn and boot ramdisk" } else { "Boot ramdisk" },
+                                can_boot,
+                                theme::accent(),
+                                act(Self::boot),
+                            ))
+                            .when(needs_pwn, |d| {
+                                let choice = |id, label, exploit: Exploit| {
+                                    let on = self.exploit == exploit;
+                                    button(id, label)
+                                        .aria_selected(on)
+                                        .h(px(24.))
+                                        .px_3()
+                                        .rounded_full()
+                                        .text_size(px(12.))
+                                        .bg(if on { theme::accent() } else { theme::raised() })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.exploit = exploit;
+                                            cx.notify();
+                                        }))
+                                        .child(label)
+                                };
+                                d.child(div().text_color(theme::text_muted()).child("Pwn with"))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .p(px(2.))
+                                            .gap(px(2.))
+                                            .rounded_full()
+                                            .bg(theme::raised())
+                                            .child(choice("exploit-gaster", "gaster", Exploit::Gaster))
+                                            .child(choice("exploit-ipwndfu", "ipwndfu", Exploit::Ipwndfu)),
+                                    )
+                            }),
+                    ),
             )
             .child(
                 card()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("SSH"))
                     .child(div().text_color(theme::text_muted()).child(
-                        "Once the ramdisk has booted, start the tunnel, then open a terminal. Most ramdisks use the password alpine.",
+                        "The tunnel starts by itself after a successful boot; then open a terminal. Most ramdisks use the password alpine.",
                     ))
                     .child(
                         div()
@@ -321,12 +477,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn readiness_explains_the_mode() {
-        let mut device = Device::new("d", Mode::Recovery);
-        assert!(readiness(Some(&device)).1.contains("Recovery mode"));
+    fn readiness_names_the_state() {
+        let mut device = Device::new("d", Mode::Normal);
+        assert_eq!(readiness(Some(&device), false).1, "Normal Mode");
+        assert!(readiness(Some(&device), false).2.contains("kDFU"));
         device.mode = Mode::Dfu;
-        assert!(readiness(Some(&device)).1.contains("kDFU"));
-        device.pwned = Some("checkm8".into());
-        assert_eq!(readiness(Some(&device)).1, "Ready: pwned DFU (checkm8)");
+        assert_eq!(readiness(Some(&device), true).1, "Standard DFU");
+        device.kdfu = true;
+        assert_eq!(readiness(Some(&device), false).1, "Pwned DFU / kDFU Ready");
     }
 }

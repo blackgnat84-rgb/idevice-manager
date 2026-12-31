@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::compatibility::Generation;
-use super::runner::{Arg, Stage, data_dir, step, text};
+use super::runner::{Arg, Stage, Step, data_dir, step, text};
 use crate::core::device::{Device, Mode};
 
 /// The files to send, in the order they are sent.
@@ -76,14 +76,33 @@ impl RamdiskFiles {
     }
 }
 
-/// Check the device and files, and return the irecovery commands. Changes nothing.
+/// The tool that puts an A7 to A11 device in standard DFU mode into pwned DFU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exploit {
+    Gaster,
+    Ipwndfu,
+}
+
+/// Whether this app can pwn the device itself: checkm8 on A7 to A11.
+pub fn can_pwn(generation: Option<Generation>) -> bool {
+    generation.is_some_and(|g| (Generation::A7..=Generation::A11).contains(&g))
+}
+
+/// Check the device and files, and return the commands: pwn first if needed (A7 to A11),
+/// then the irecovery uploads. Changes nothing.
 pub fn boot_stage(
     files: &RamdiskFiles,
     device: &Device,
     generation: Option<Generation>,
+    exploit: Exploit,
 ) -> Result<Stage, String> {
     if device.mode != Mode::Dfu {
-        return Err("Put the device in pwned DFU or kDFU mode first".into());
+        return Err("Put the device in DFU mode first".into());
+    }
+    if !device.exploited() && !can_pwn(generation) {
+        return Err(
+            "This device must be in kDFU or pwned DFU mode first; see the steps above".into(),
+        );
     }
     let ecid = device.ecid.ok_or("The device's ECID is unknown")?;
     let missing: Vec<_> = (0..5)
@@ -106,7 +125,21 @@ pub fn boot_stage(
         irecovery(vec![Arg::Text("-f".into()), Arg::Path(path)], pause)
     };
     let command = |c: &str| irecovery(text(&["-c", c]), 0);
-    let mut steps = vec![send(0, 3), send(1, 3)];
+    let mut steps = Vec::new();
+    if !device.exploited() {
+        // As in SSHRD_Script and Legacy iOS Kit: pwn, reset, then check it took.
+        match exploit {
+            Exploit::Gaster => {
+                steps.push(step("gaster", text(&["pwn"])));
+                steps.push(step("gaster", text(&["reset"])));
+            }
+            Exploit::Ipwndfu => steps.push(step("ipwndfu", text(&["-p"]))),
+        }
+        let mut check = irecovery(text(&["-q"]), 0);
+        check.check = super::runner::Check::Pwned;
+        steps.push(check);
+    }
+    steps.extend([send(0, 3), send(1, 3)]);
     // A10 and A11 iBEC waits for "go" (as in SSHRD_Script).
     if matches!(generation, Some(Generation::A10 | Generation::A11)) {
         steps.push(irecovery(text(&["-c", "go"]), 3));
@@ -133,61 +166,86 @@ mod tests {
     use crate::core::device::fakes::{ECID, FakeTools};
     use crate::core::restore::runner::Job;
 
-    #[tokio::test]
-    async fn matches_a_folder_and_boots_in_order() {
+    fn folder() -> (tempfile::TempDir, RamdiskFiles) {
         let dir = tempfile::tempdir().unwrap();
-        for name in [
+        let names = [
             "iBSS.n61.img4",
             "iBEC.n61.img4",
             "ramdisk.img4",
             "devicetree.img4",
             "kernelcache.img4",
             "notes.txt",
-        ] {
+        ];
+        for name in names {
             std::fs::write(dir.path().join(name), "x").unwrap();
         }
         let files = RamdiskFiles::from_folder(dir.path());
+        (dir, files)
+    }
+
+    async fn run(fake: &FakeTools, stage: Stage) -> Result<(), String> {
+        let steps = stage
+            .steps
+            .into_iter()
+            .map(|step| Step {
+                pause: None,
+                ..step
+            }) // keep the test fast
+            .collect();
+        let (_stop, stop) = tokio::sync::watch::channel(false);
+        let stage = Stage {
+            steps,
+            dir: fake.path().join("rd"),
+            ..stage
+        };
+        Job { stage, stop }.run(&fake.tools(), &mut |_| {}).await
+    }
+
+    #[tokio::test]
+    async fn matches_a_folder_and_boots_in_order() {
+        let (dir, files) = folder();
         assert!(files.get(1).unwrap().ends_with("iBEC.n61.img4"));
         assert!(files.get(2).unwrap().ends_with("ramdisk.img4"));
 
+        let gaster = Exploit::Gaster;
         let mut device = Device {
             ecid: Some(ECID),
             ..Device::new("d", Mode::Recovery)
         };
         assert!(
-            boot_stage(&files, &device, None)
+            boot_stage(&files, &device, None, gaster)
                 .unwrap_err()
                 .contains("DFU")
         );
         device.mode = Mode::Dfu;
-        assert!(
-            boot_stage(&RamdiskFiles::default(), &device, None)
-                .unwrap_err()
-                .contains("iBSS, iBEC")
+        // A 32-bit device in standard DFU cannot be pwned from here.
+        let error = boot_stage(&files, &device, Some(Generation::A5), gaster).unwrap_err();
+        assert!(error.contains("kDFU"));
+        device.kdfu = true;
+        let error = boot_stage(&RamdiskFiles::default(), &device, None, gaster).unwrap_err();
+        assert!(error.contains("iBSS, iBEC"));
+        // A10 iBEC needs "go".
+        assert_eq!(
+            boot_stage(&files, &device, Some(Generation::A10), gaster)
+                .unwrap()
+                .steps
+                .len(),
+            9
         );
 
-        let stage = boot_stage(&files, &device, Some(Generation::A10)).unwrap();
-        assert_eq!(stage.steps.len(), 9);
         let fake = FakeTools::new();
-        let stage = Stage {
-            dir: fake.path().join("rd"),
-            ..boot_stage(&files, &device, Some(Generation::A5)).unwrap()
-        };
-        let mut steps = stage.steps.clone();
-        for step in &mut steps {
-            step.pause = None; // keep the test fast
-        }
-        let (_stop, stop) = tokio::sync::watch::channel(false);
-        let job = Job {
-            stage: Stage { steps, ..stage },
-            stop,
-        };
-        job.run(&fake.tools(), &mut |_| {}).await.unwrap();
+        run(
+            &fake,
+            boot_stage(&files, &device, Some(Generation::A5), gaster).unwrap(),
+        )
+        .await
+        .unwrap();
+        let prefix = dir.path().display().to_string();
         let calls: Vec<String> = fake
             .calls("irecovery")
             .iter()
             .map(|c| {
-                c.replace(&dir.path().display().to_string(), "")
+                c.replace(&prefix, "")
                     .replace("irecovery -i 0x1A2B3C4D5E6F ", "")
             })
             .collect();
@@ -204,5 +262,26 @@ mod tests {
                 "-c bootx"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn standard_dfu_on_a10_is_pwned_and_checked_first() {
+        let (_dir, files) = folder();
+        let device = Device {
+            ecid: Some(ECID),
+            ..Device::new("d", Mode::Dfu)
+        };
+        let stage = boot_stage(&files, &device, Some(Generation::A10), Exploit::Gaster).unwrap();
+        let fake = FakeTools::new();
+        fake.write("gaster", "");
+        // irecovery -q without PWND: nothing is sent.
+        let error = run(&fake, stage.clone()).await.unwrap_err();
+        assert!(error.contains("still not in pwned DFU"));
+        assert_eq!(fake.calls("gaster"), ["gaster pwn", "gaster reset"]);
+        assert_eq!(fake.calls("irecovery").len(), 1);
+        fake.write("irecovery", "echo 'MODE: DFU'; echo 'PWND: checkm8'");
+        run(&fake, stage).await.unwrap();
+        let stage = boot_stage(&files, &device, Some(Generation::A10), Exploit::Ipwndfu).unwrap();
+        assert_eq!(stage.steps[0].tool, "ipwndfu");
     }
 }

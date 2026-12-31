@@ -41,8 +41,10 @@ The Tools view lists every tool the app uses, whether it is installed, and how t
 
 Saved SHSH blobs live in `~/.local/share/idevice-manager/blobs/<ECID>/`; the folder is the index.
 The SSH Ramdisk view sends iBSS, iBEC, ramdisk, DeviceTree and kernelcache with irecovery to a
-device already in pwned DFU or kDFU mode, then tunnels port 2222 to the device's port 22 with
-iproxy.
+device in pwned DFU or kDFU mode, then tunnels port 2222 to the device's port 22 with iproxy.
+An A7 to A11 device in standard DFU mode is pwned first with gaster (or ipwndfu), and the boot stops
+unless `irecovery -q` then reports `PWND`. A4 to A6 devices must enter kDFU mode from a jailbreak, or
+pwned DFU with external tools, first; the view explains how and unlocks once the device is ready.
 
 AppleDB responses are cached for a day in `~/.cache/idevice-manager/appledb`. The firmware list
 is a 41 MB download, so the first listing takes a while. Downloads go to `~/Downloads` as

@@ -142,6 +142,7 @@ pub fn device_from_iboot(
         product_type: product.or_else(|| fields.remove("PRODUCT")),
         hardware_model: model.or_else(|| fields.remove("MODEL")),
         serial: fields.remove("SRNM"),
+        kdfu: mode == Mode::Dfu && !fields.contains_key("SRTG"),
         pwned: fields.remove("PWND"),
         ..Device::new(key, mode)
     }
@@ -223,6 +224,12 @@ mod tests {
              SRTG:[iBoot-2696.0.0.1.33] PWND:[checkm8]\n",
         );
         assert_eq!(fields["SRTG"], "iBoot-2696.0.0.1.33");
+        let kdfu = device_from_iboot(
+            Mode::Dfu,
+            usb_serial("CPID:8942 BDID:06 ECID:1"),
+            "k".into(),
+        );
+        assert!(kdfu.kdfu && kdfu.exploited());
         let device = device_from_iboot(Mode::Dfu, fields, "usb:1-1".into());
         assert_eq!(device.product_type.as_deref(), Some("iPhone9,1"));
         assert_eq!(device.ecid, Some(0xABCDEF));

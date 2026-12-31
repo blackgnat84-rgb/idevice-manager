@@ -7,9 +7,9 @@ mod ramdisk;
 mod runner;
 mod vault;
 
-pub use compatibility::{Advice, Backend, Chip, Method, RestoreAdvisor};
+pub use compatibility::{Advice, Backend, Chip, Generation, Method, RestoreAdvisor};
 pub use files::{Blob, Ipsw, newest_ipsw, read_blob, read_ipsw};
-pub use ramdisk::{RamdiskFiles, boot_stage};
+pub use ramdisk::{Exploit, RamdiskFiles, boot_stage, can_pwn};
 pub use runner::{Job, Report, Request, Stage, prepare};
 pub use vault::{SavedBlob, import, list, vault_dir};
 
