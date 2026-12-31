@@ -107,11 +107,16 @@ def test_malformed_payload(bad):
 
 def test_fetch_device(monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    files = {"/device/iPad7,3?type=ipsw": json.dumps(PAYLOAD).encode()}
+    files = {
+        "/device/iPad7,3?type=ipsw": json.dumps(PAYLOAD).encode(),
+        "/device/iPad88,8?type=ipsw": b"An error occurred.\n",  # real reply, sent as HTTP 200
+    }
     with serve(files) as base:
         assert fetch_device("iPad7,3", base_url=base).name == "iPad 7 (WiFi)"
         with pytest.raises(IpswApiError, match="does not know"):
             fetch_device("iPad99,9", base_url=base)
+        with pytest.raises(IpswApiError, match="check the product type"):
+            fetch_device("iPad88,8", base_url=base)
     with pytest.raises(IpswApiError, match="not a product type"):
         fetch_device("../x", base_url="http://127.0.0.1:1")
 

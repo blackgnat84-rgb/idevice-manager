@@ -97,5 +97,8 @@ def fetch_device(
     except (OSError, http.client.HTTPException) as exc:
         raise IpswApiError(f"could not reach ipsw.me: {getattr(exc, 'reason', exc)}") from exc
     except ValueError as exc:
-        raise IpswApiError("ipsw.me did not return valid JSON") from exc
+        # Unknown devices get HTTP 200 with the plain text "An error occurred."
+        raise IpswApiError(
+            f"ipsw.me returned no firmware data for '{identifier}'; check the product type"
+        ) from exc
     return parse_device(payload)
