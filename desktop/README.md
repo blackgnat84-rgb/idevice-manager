@@ -1,22 +1,22 @@
 # iDevice Manager (Rust)
 
 A native rewrite of the Python app in the parent directory, built with
-[GPUI](https://gpui.rs). It detects devices, restarts them or changes their mode, and restores
-firmware. The other tools are placeholders. Use the Python app until they are ported.
+[GPUI](https://gpui.rs). It detects devices, restarts them or changes their mode, downloads
+firmware listed by [AppleDB](https://appledb.dev) and restores it. The other tools are placeholders. Use the Python app until they are ported.
 
 ## Build and run
 
 On Debian or Ubuntu, with the latest stable Rust from [rustup](https://rustup.rs):
 
 ```bash
-sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb1-dev libfontconfig-dev libssl-dev mesa-vulkan-drivers
+sudo apt install build-essential cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb1-dev libfontconfig-dev libssl-dev mesa-vulkan-drivers
 ```
 
 It runs these command-line tools, looking in the directory named by `IDM_TOOLS_DIR` first and
 then in `PATH`:
 
 ```bash
-sudo apt install libimobiledevice-utils irecovery usbmuxd idevicerestore
+sudo apt install libimobiledevice-utils irecovery usbmuxd idevicerestore aria2
 ```
 
 Restore / Flash also runs `futurerestore` and turdus merula (`turdusra1n`, `turdus_merula`) when
@@ -36,6 +36,10 @@ cargo run -- --demo
 GPUI needs a working Vulkan or OpenGL driver. On X11 desktops without a compositor or GTK frame
 support, the system titlebar appears above the app's own.
 
+AppleDB responses are cached for a day in `~/.cache/idevice-manager/appledb`. The firmware list
+is a 41 MB download, so the first listing takes a while. Downloads go to `~/Downloads` as
+`<name>.part` and get their final name only once their hash matches.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -51,6 +55,8 @@ support, the system titlebar appears above the app's own.
     src/core/process.rs    finds and runs the command-line tools
     src/core/device/       device model, parsers, USB poller and device commands
     src/core/restore/      restore advisor, IPSW and blob reading, restore runner
+    src/core/appledb.rs    device, firmware and jailbreak data from api.appledb.dev
+    src/core/downloader.rs aria2c downloads, verified by SHA-256 or SHA-1
     src/state.rs           devices and log, shared by the views
     src/tools.rs           the tools in the sidebar
     src/theme.rs           colours, sizes and fonts

@@ -195,8 +195,22 @@ impl RestoreView {
     }
 
     fn files(&self, busy: bool, cx: &mut Context<Self>) -> Div {
+        let product = self
+            .devices
+            .read(cx)
+            .selected()
+            .and_then(|d| d.product_type.clone());
         let ipsw_info = match &self.ipsw {
             None => (theme::text_muted(), "No IPSW chosen".to_string()),
+            Some((_, Ok(info))) if product.as_ref().is_some_and(|p| !info.products.contains(p)) => {
+                (
+                    theme::red(),
+                    format!(
+                        "This IPSW is for {}, not this device",
+                        info.products.join(", ")
+                    ),
+                )
+            }
             Some((path, Ok(info))) => (
                 theme::text(),
                 format!(

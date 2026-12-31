@@ -1,5 +1,6 @@
 //! Everything known about the selected device.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -8,22 +9,37 @@ use gpui::{
 };
 
 use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
+use crate::core::appledb::{AppleDb, Jailbreak};
 use crate::core::device::{Access, Action, Battery, Device, Mode};
 use crate::state::Devices;
 use crate::theme::{self, Fonts};
 
 type RequestAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 
+/// What AppleDB says about a model and build.
+enum Lookup {
+    Loading,
+    Done {
+        chip: Option<String>,
+        jailbreaks: Result<Vec<Jailbreak>, String>,
+    },
+}
+
 pub struct DeviceInfo {
     devices: Entity<Devices>,
     fonts: Fonts,
     request: RequestAction,
+    /// `None` in demo mode, which looks nothing up.
+    appledb: Option<(tokio::runtime::Handle, AppleDb)>,
+    /// By "product/build".
+    lookups: HashMap<String, Lookup>,
 }
 
 impl DeviceInfo {
     pub fn new(
         devices: Entity<Devices>,
         fonts: Fonts,
+        appledb: Option<(tokio::runtime::Handle, AppleDb)>,
         cx: &mut Context<Self>,
         request: impl Fn(Action, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -32,6 +48,60 @@ impl DeviceInfo {
             devices,
             fonts,
             request: Rc::new(request),
+            appledb,
+            lookups: HashMap::new(),
+        }
+    }
+
+    /// Look up the chip and jailbreaks of a device in normal mode, once per build.
+    fn look_up(&mut self, device: &Device, cx: &mut Context<Self>) -> Option<&Lookup> {
+        let (product, build) = (device.product_type.clone()?, device.build.clone()?);
+        let key = format!("{product}/{build}");
+        if !self.lookups.contains_key(&key) {
+            let (runtime, db) = self.appledb.clone()?;
+            self.lookups.insert(key.clone(), Lookup::Loading);
+            let task = runtime.spawn(async move {
+                let chip = db.device(&product).await.ok().flatten().and_then(|meta| {
+                    let soc = meta.soc.first()?.to_string();
+                    Some(match meta.arch {
+                        Some(arch) => format!("{soc} ({arch})"),
+                        None => soc,
+                    })
+                });
+                (chip, db.jailbreaks(&product, &build).await)
+            });
+            let pending = key.clone();
+            cx.spawn(async move |this, cx| {
+                let Ok((chip, jailbreaks)) = task.await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.lookups
+                        .insert(pending, Lookup::Done { chip, jailbreaks });
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        self.lookups.get(&key)
+    }
+
+    fn appledb_rows(lookup: Option<&Lookup>) -> Vec<(&'static str, Option<String>)> {
+        match lookup {
+            None => Vec::new(),
+            Some(Lookup::Loading) => vec![("Jailbreaks", Some("Looking up on AppleDB…".into()))],
+            Some(Lookup::Done { chip, jailbreaks }) => {
+                let jailbreaks = match jailbreaks {
+                    Ok(list) if list.is_empty() => "None listed on AppleDB".into(),
+                    Ok(list) => list
+                        .iter()
+                        .map(|jb| jb.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    Err(error) => error.clone(),
+                };
+                vec![("Chip", chip.clone()), ("Jailbreaks", Some(jailbreaks))]
+            }
         }
     }
 
@@ -94,61 +164,70 @@ impl DeviceInfo {
         })
     }
 
-    fn fields(&self, device: &Device) -> impl IntoElement + use<> {
+    fn fields(
+        &self,
+        device: &Device,
+        extra: Vec<(&'static str, Option<String>)>,
+    ) -> impl IntoElement + use<> {
         div()
             .flex()
             .flex_col()
             .rounded_lg()
             .border_1()
             .border_color(theme::border())
-            .children(
-                rows(device)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ix, (label, value))| {
-                        let mono = matches!(label, "ECID" | "Serial number" | "UDID");
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_h(px(34.))
-                            .px_3()
-                            .when(ix > 0, |d| d.border_t_1().border_color(theme::border()))
-                            .child(
-                                div()
-                                    .w(px(150.))
-                                    .flex_none()
-                                    .text_color(theme::text_muted())
-                                    .child(label),
-                            )
-                            .child(match value {
-                                Some(value) => button(("copy", ix), format!("Copy {label}"))
-                                    .min_w_0()
-                                    .flex_shrink_1()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(theme::raised()))
-                                    .tooltip(tooltip("Click to copy"))
-                                    .when(mono, |d| d.font_family(self.fonts.mono.clone()))
-                                    .child(div().min_w_0().truncate().child(value.clone()))
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            value.clone(),
-                                        ))
-                                    })
-                                    .into_any_element(),
-                                None => div()
-                                    .px_1()
-                                    .text_color(theme::text_muted())
-                                    .child("–")
-                                    .into_any_element(),
-                            })
-                    }),
-            )
+            .children(rows(device).into_iter().chain(extra).enumerate().map(
+                |(ix, (label, value))| {
+                    let mono = matches!(label, "ECID" | "Serial number" | "UDID");
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(34.))
+                        .px_3()
+                        .when(ix > 0, |d| d.border_t_1().border_color(theme::border()))
+                        .child(
+                            div()
+                                .w(px(150.))
+                                .flex_none()
+                                .text_color(theme::text_muted())
+                                .child(label),
+                        )
+                        .child(match value {
+                            Some(value) => button(("copy", ix), format!("Copy {label}"))
+                                .min_w_0()
+                                .flex_shrink_1()
+                                .px_1()
+                                .rounded_sm()
+                                .hover(|s| s.bg(theme::raised()))
+                                .tooltip(tooltip("Click to copy"))
+                                .when(mono, |d| d.font_family(self.fonts.mono.clone()))
+                                .child(div().min_w_0().truncate().child(value.clone()))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+                                })
+                                .into_any_element(),
+                            None => div()
+                                .px_1()
+                                .text_color(theme::text_muted())
+                                .child("–")
+                                .into_any_element(),
+                        })
+                },
+            ))
     }
 }
 
 impl Render for DeviceInfo {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ready = self
+            .devices
+            .read(cx)
+            .selected()
+            .filter(|d| d.mode == Mode::Normal && d.access == Access::Ready)
+            .cloned();
+        let extra = match ready {
+            Some(device) => Self::appledb_rows(self.look_up(&device, cx)),
+            None => Vec::new(),
+        };
         let devices = self.devices.read(cx);
         let mut notes: Vec<(Rgba, String)> = Vec::new();
         if let Some(action) = devices.running() {
@@ -191,7 +270,7 @@ impl Render for DeviceInfo {
             Some(device) => page
                 .child(self.header(device, devices.can_run(Action::ShutDown, device)))
                 .children(notes)
-                .child(self.fields(device)),
+                .child(self.fields(device, extra)),
             None => page.children(notes).child(
                 div()
                     .flex_1()

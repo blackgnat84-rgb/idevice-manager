@@ -37,6 +37,7 @@ fn package(tool: &'static str) -> &'static str {
             "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)"
         }
         "irecovery" => "libirecovery (Debian/Ubuntu: irecovery)",
+        "aria2c" => "aria2 (Debian/Ubuntu: aria2)",
         "idevicerestore" => "idevicerestore (Debian/Ubuntu: idevicerestore)",
         "futurerestore" => "futurerestore (github.com/futurerestore/futurerestore)",
         "turdusra1n" | "turdus_merula" => "turdus merula (sep.lol)",

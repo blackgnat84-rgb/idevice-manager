@@ -39,11 +39,11 @@ fn main() {
     let handle = runtime.handle().clone();
     gpui_platform::application()
         .with_assets(assets::Assets)
-        .run(move |cx| open_main_window((!demo).then_some(handle), cx));
+        .run(move |cx| open_main_window(handle, demo, cx));
 }
 
-/// Without a runtime, show made-up devices.
-fn open_main_window(runtime: Option<Handle>, cx: &mut App) {
+/// In demo mode, show made-up devices.
+fn open_main_window(runtime: Handle, demo: bool, cx: &mut App) {
     ui::bind_keys(cx);
     // This is a one-window app on every platform, including macOS.
     cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);
@@ -67,7 +67,6 @@ fn open_main_window(runtime: Option<Handle>, cx: &mut App) {
         ..Default::default()
     };
     let window = cx.open_window(options, move |window, cx| {
-        let demo = runtime.is_none();
         let log = cx.new(|_| {
             let mut log = Log::default();
             if demo {
@@ -77,14 +76,15 @@ fn open_main_window(runtime: Option<Handle>, cx: &mut App) {
             }
             log
         });
-        let devices = cx.new(|cx| match runtime {
-            Some(runtime) => {
+        let devices = cx.new(|cx| {
+            if demo {
+                Devices::demo()
+            } else {
                 let (poller, events) = Poller::start(&runtime, Tools::from_env());
                 Devices::live(poller, events, log.clone(), cx)
             }
-            None => Devices::demo(),
         });
-        cx.new(|cx| Shell::new(devices, log, demo, window, cx))
+        cx.new(|cx| Shell::new(devices, log, runtime, demo, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(error) = window.await {

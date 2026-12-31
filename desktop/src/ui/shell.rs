@@ -8,13 +8,16 @@ use gpui::{
 
 use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
 use super::device_info::DeviceInfo;
+use super::firmware_view::FirmwareView;
 use super::log_drawer::LogDrawer;
 use super::restore_view::RestoreView;
 use super::window_frame::{corner_radius, window_frame};
+use crate::core::appledb::AppleDb;
 use crate::core::device::Action;
 use crate::state::{Devices, Log};
 use crate::theme::{self, Fonts};
 use crate::tools::{SECTIONS, Tool};
+use tokio::runtime::Handle;
 
 actions!(shell, [Quit, Cancel, ToggleLog, FocusNext, FocusPrevious]);
 
@@ -65,6 +68,7 @@ pub struct Shell {
     log: Entity<Log>,
     device_info: Entity<DeviceInfo>,
     restore: Entity<RestoreView>,
+    firmware: Entity<FirmwareView>,
     drawer: Entity<LogDrawer>,
     confirm: Option<Confirm>,
     fonts: Fonts,
@@ -85,6 +89,7 @@ impl Shell {
     pub fn new(
         devices: Entity<Devices>,
         log: Entity<Log>,
+        runtime: Handle,
         demo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -98,6 +103,7 @@ impl Shell {
             DeviceInfo::new(
                 devices.clone(),
                 fonts.clone(),
+                (!demo).then(|| (runtime.clone(), AppleDb::new())),
                 cx,
                 move |action, window, cx| {
                     let _ = shell.update(cx, |shell, cx| shell.request(action, window, cx));
@@ -105,6 +111,23 @@ impl Shell {
             )
         });
         let restore = cx.new(|cx| RestoreView::new(devices.clone(), fonts.clone(), cx));
+        let firmware = {
+            let shell = cx.entity().downgrade();
+            let restore = restore.clone();
+            cx.new(|cx| {
+                FirmwareView::new(
+                    devices.clone(),
+                    log.clone(),
+                    runtime.clone(),
+                    fonts.clone(),
+                    cx,
+                    move |path, _, cx| {
+                        restore.update(cx, |restore, cx| restore.set_ipsw(path, cx));
+                        let _ = shell.update(cx, |shell, cx| shell.show(Tool::Restore, cx));
+                    },
+                )
+            })
+        };
         // Closing during the critical part of a restore could leave the device unusable.
         let guard = devices.clone();
         let log_guard = log.clone();
@@ -113,6 +136,7 @@ impl Shell {
             devices,
             device_info,
             restore,
+            firmware,
             log: log.clone(),
             confirm: None,
             drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
@@ -652,6 +676,7 @@ impl Shell {
             .child(match tool {
                 Tool::DeviceInfo => self.device_info.clone().into_any_element(),
                 Tool::Restore => self.restore.clone().into_any_element(),
+                Tool::Downloader => self.firmware.clone().into_any_element(),
                 _ => div()
                     .flex_1()
                     .flex()
@@ -737,7 +762,8 @@ mod tests {
                 cx.open_window(Default::default(), |window, cx| {
                     let devices = cx.new(|_| Devices::demo());
                     let log = cx.new(|_| Log::default());
-                    cx.new(|cx| Shell::new(devices, log, true, window, cx))
+                    let runtime = crate::ui::test_runtime();
+                    cx.new(|cx| Shell::new(devices, log, runtime, true, window, cx))
                 })
             })
             .await

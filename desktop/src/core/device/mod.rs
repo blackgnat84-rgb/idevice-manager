@@ -124,6 +124,22 @@ impl Device {
     }
 }
 
+/// iPhone, iPad and iPod models as (product type, marketing name), sorted by name.
+pub fn ios_models() -> Vec<(&'static str, &'static str)> {
+    let mut models: Vec<_> = MODELS
+        .names
+        .iter()
+        .filter(|(product, _)| {
+            ["iPhone", "iPad", "iPod"]
+                .iter()
+                .any(|p| product.starts_with(p))
+        })
+        .map(|(product, name)| (product.as_str(), name.as_str()))
+        .collect();
+    models.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
+    models
+}
+
 struct Models {
     /// Product type to marketing name.
     names: HashMap<String, String>,
