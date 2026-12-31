@@ -44,6 +44,10 @@ impl Tool {
         }
     }
 
+    pub fn built(self) -> bool {
+        matches!(self, Tool::DeviceInfo | Tool::Downloader | Tool::Restore)
+    }
+
     /// What the placeholder view says until the tool is built.
     pub fn placeholder(self) -> &'static str {
         match self {

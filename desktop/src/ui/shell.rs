@@ -43,16 +43,18 @@ pub fn bind_keys(cx: &mut App) {
     );
 }
 
-/// Refuse to quit while a restore writes to the device, and say why in the log.
-fn allow_quit(devices: &Entity<Devices>, log: &Entity<Log>, cx: &mut App) -> bool {
-    if !devices.read(cx).restore_critical() {
-        return true;
-    }
-    log.update(cx, |log, cx| {
-        log.push("restore", "Wait for the restore to finish before quitting");
-        cx.notify();
-    });
-    false
+/// Dims the window behind a dialog.
+fn overlay(dialog: impl IntoElement) -> impl IntoElement {
+    div()
+        .id("overlay")
+        .occlude()
+        .absolute()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::rgba(0x00000099))
+        .child(dialog)
 }
 
 /// A command waiting for the user to confirm it.
@@ -65,7 +67,6 @@ struct Confirm {
 
 pub struct Shell {
     devices: Entity<Devices>,
-    log: Entity<Log>,
     device_info: Entity<DeviceInfo>,
     restore: Entity<RestoreView>,
     firmware: Entity<FirmwareView>,
@@ -76,6 +77,8 @@ pub struct Shell {
     demo: bool,
     /// The left button went down on the titlebar; moving now drags the window.
     titlebar_pressed: bool,
+    /// Quitting was refused because a restore is writing to the device.
+    quit_blocked: bool,
     focus: FocusHandle,
 }
 
@@ -129,23 +132,81 @@ impl Shell {
             })
         };
         // Closing during the critical part of a restore could leave the device unusable.
-        let guard = devices.clone();
-        let log_guard = log.clone();
-        window.on_window_should_close(cx, move |_, cx| allow_quit(&guard, &log_guard, cx));
+        let guard = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            guard
+                .update(cx, |shell, cx| shell.allow_quit(cx))
+                .unwrap_or(true)
+        });
         Self {
             devices,
             device_info,
             restore,
             firmware,
-            log: log.clone(),
             confirm: None,
             drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
             fonts,
             tool: Tool::DeviceInfo,
             demo,
             titlebar_pressed: false,
+            quit_blocked: false,
             focus,
         }
+    }
+
+    /// Refuse to quit while a restore writes to the device, and say why.
+    fn allow_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.devices.read(cx).restore_critical() {
+            return true;
+        }
+        self.quit_blocked = true;
+        self.drawer.update(cx, |drawer, cx| {
+            drawer.open = true;
+            cx.notify();
+        });
+        cx.notify();
+        false
+    }
+
+    fn quit_notice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = cx.listener(|this, _, _, cx| {
+            this.quit_blocked = false;
+            cx.notify();
+        });
+        overlay(
+            div()
+                .w(px(400.))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded_lg()
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("A restore is writing to the device"),
+                )
+                .child(div().text_color(theme::text_muted()).child(
+                    "Quitting now could leave the device unusable until it is restored again. \
+                     Keep the app open and the cable connected until the restore finishes.",
+                ))
+                .child(
+                    div().flex().justify_end().child(
+                        button("quit-notice-ok", "Keep waiting")
+                            .h(px(30.))
+                            .px_3()
+                            .rounded_md()
+                            .bg(theme::accent())
+                            .text_size(px(13.))
+                            .hover(|s| s.opacity(0.85))
+                            .on_click(close)
+                            .child("Keep waiting"),
+                    ),
+                ),
+        )
     }
 
     fn show(&mut self, tool: Tool, cx: &mut Context<Self>) {
@@ -212,54 +273,45 @@ impl Shell {
             }
         };
         let label = confirm.action.label();
-        div()
-            .id("confirm")
-            .occlude()
-            .absolute()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui::rgba(0x00000099))
-            .child(
-                div()
-                    .track_focus(&confirm.focus)
-                    .w(px(400.))
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .rounded_lg()
-                    .bg(theme::sidebar())
-                    .border_1()
-                    .border_color(theme::border())
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{label}: {}?", confirm.device_name)),
-                    )
-                    .child(div().text_color(theme::text_muted()).child(effect))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(text_button(
-                                "confirm-cancel",
-                                "Cancel",
-                                true,
-                                theme::raised(),
-                                answer(false),
-                            ))
-                            .child(text_button(
-                                "confirm-run",
-                                label,
-                                true,
-                                theme::accent(),
-                                answer(true),
-                            )),
-                    ),
-            )
+        overlay(
+            div()
+                .track_focus(&confirm.focus)
+                .w(px(400.))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded_lg()
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{label}: {}?", confirm.device_name)),
+                )
+                .child(div().text_color(theme::text_muted()).child(effect))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(text_button(
+                            "confirm-cancel",
+                            "Cancel",
+                            true,
+                            theme::raised(),
+                            answer(false),
+                        ))
+                        .child(text_button(
+                            "confirm-run",
+                            label,
+                            true,
+                            theme::accent(),
+                            answer(true),
+                        )),
+                ),
+        )
     }
 
     // -- titlebar ----------------------------------------------------------
@@ -340,11 +392,7 @@ impl Shell {
                 let demo = if self.demo { "Demo • " } else { "" };
                 (
                     device_color(device),
-                    format!(
-                        "{demo}{} • {}",
-                        device.product_type.as_deref().unwrap_or("Unknown model"),
-                        device.mode_label()
-                    ),
+                    format!("{demo}{} • {}", device.model_name(), device.mode_label()),
                 )
             }
             None => (theme::text_muted(), "No device connected".to_string()),
@@ -420,7 +468,7 @@ impl Shell {
                 )
                 .rounded_tr(corner)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    if allow_quit(&this.devices, &this.log, cx) {
+                    if this.allow_quit(cx) {
                         window.remove_window();
                     }
                 })),
@@ -438,7 +486,13 @@ impl Shell {
             .enumerate()
             .map(|(ix, device)| {
                 let text = format!("{}, {}", device.display_name(), device.mode_label());
-                (ix, device_icon(device), text, device_color(device))
+                (
+                    ix,
+                    device_icon(device),
+                    text,
+                    device_color(device),
+                    device.mode_label(),
+                )
             })
             .collect();
 
@@ -454,8 +508,8 @@ impl Shell {
             .bg(theme::rail())
             .rounded_bl(corner)
             .overflow_y_scroll()
-            .children(entries.into_iter().map(|(ix, path, text, color)| {
-                self.rail_device(ix, path, text, color, ix == selected, cx)
+            .children(entries.into_iter().map(|(ix, path, text, color, mode)| {
+                self.rail_device(ix, path, text, color, mode, ix == selected, cx)
             }))
             .child(
                 button("offline-lookup", "Browse firmware without a device")
@@ -469,12 +523,14 @@ impl Shell {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rail_device(
         &self,
         ix: usize,
         path: &'static str,
         text: String,
         color: Rgba,
+        mode: String,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -482,8 +538,10 @@ impl Shell {
             .relative()
             .w_full()
             .flex()
+            .flex_col()
             .flex_none()
-            .justify_center()
+            .items_center()
+            .gap(px(2.))
             .when(selected, |d| {
                 d.child(
                     div()
@@ -527,6 +585,17 @@ impl Shell {
                             .border_color(theme::rail())
                             .bg(color),
                     ),
+            )
+            // Tells several devices apart without hovering.
+            .child(
+                div()
+                    .w_full()
+                    .px_1()
+                    .text_center()
+                    .truncate()
+                    .text_size(px(10.))
+                    .text_color(theme::text_muted())
+                    .child(mode),
             )
     }
 
@@ -588,8 +657,20 @@ impl Shell {
             })
             .when(!active, |d| d.hover(|s| s.bg(theme::hover())))
             .on_click(cx.listener(move |this, _, _, cx| this.show(tool, cx)))
+            .when(!tool.built(), |d| d.opacity(0.6))
             .child(icon(tool.icon(), px(18.), color))
-            .child(tool.label())
+            .child(div().flex_1().min_w_0().truncate().child(tool.label()))
+            .when(!tool.built(), |d| {
+                d.child(
+                    div()
+                        .px(px(6.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::border())
+                        .text_size(px(10.))
+                        .child("Soon"),
+                )
+            })
     }
 
     fn quick_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -599,13 +680,20 @@ impl Shell {
             .map_or("No device", |d| d.display_name())
             .to_string();
         let enabled = |action| selected.is_some_and(|device| devices.can_run(action, device));
+        let reason = |action: Action| match selected {
+            None => "Connect a device first",
+            Some(_) if devices.running().is_some() || devices.restoring().is_some() => {
+                "Wait for the current command to finish"
+            }
+            Some(device) => action.unavailable(device),
+        };
         let actions = [
             (Action::EnterRecovery, "icons/recovery.svg"),
             (Action::ExitRecovery, "icons/exit.svg"),
             (Action::Reboot, "icons/reboot.svg"),
         ]
-        .map(|(action, path)| (action, path, enabled(action)));
-        let buttons = actions.map(|(action, path, enabled)| {
+        .map(|(action, path)| (action, path, enabled(action), reason(action)));
+        let buttons = actions.map(|(action, path, enabled, reason)| {
             button(action.label(), action.label())
                 .flex_1()
                 .flex_col()
@@ -618,7 +706,10 @@ impl Shell {
                     )
                 })
                 .when(!enabled, |d| {
-                    d.opacity(0.4).cursor_default().tab_stop(false)
+                    d.opacity(0.4)
+                        .cursor_default()
+                        .tab_stop(false)
+                        .tooltip(tooltip(reason))
                 })
                 .child(icon(path, px(16.), theme::text()))
                 .child(
@@ -709,9 +800,12 @@ impl Render for Shell {
                     this.show(tool, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.answer(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.quit_blocked = false;
+                this.answer(false, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
-                if allow_quit(&this.devices, &this.log, cx) {
+                if this.allow_quit(cx) {
                     cx.quit();
                 }
             }))
@@ -745,7 +839,8 @@ impl Render for Shell {
             )
             .when_some(self.confirm.as_ref(), |d, confirm| {
                 d.child(self.confirm_dialog(confirm, cx))
-            });
+            })
+            .when(self.quit_blocked, |d| d.child(self.quit_notice(cx)));
         window_frame(content, window)
     }
 }
@@ -794,6 +889,21 @@ mod tests {
         request(&mut cx);
         shell.update_in(&mut cx, |shell, window, cx| shell.answer(true, window, cx));
         assert!(sent(&cx));
+    }
+
+    #[gpui::test]
+    async fn quitting_during_a_critical_restore_explains_itself(cx: &mut TestAppContext) {
+        let (shell, mut cx) = open_demo(cx).await;
+        shell.update(&mut cx, |shell, cx| {
+            assert!(shell.allow_quit(cx));
+            shell
+                .devices
+                .update(cx, |devices, _| devices.fake_critical_restore());
+            assert!(!shell.allow_quit(cx));
+            assert!(shell.quit_blocked && shell.drawer.read(cx).open);
+        });
+        cx.simulate_keystrokes("escape");
+        shell.read_with(&cx, |shell, _| assert!(!shell.quit_blocked));
     }
 
     #[gpui::test]

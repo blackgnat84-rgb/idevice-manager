@@ -84,6 +84,8 @@ pub struct Method {
     pub hardware: Option<&'static str>,
     /// What this app runs. Empty for methods it only explains.
     pub tools: &'static [&'static str],
+    /// The guide or documentation the method follows.
+    pub guide: Option<&'static str>,
     pub notes: Vec<String>,
 }
 
@@ -128,6 +130,7 @@ impl RestoreAdvisor {
             needs_pwned_dfu: false,
             hardware: None,
             tools: &["idevicerestore"],
+            guide: None,
             notes: vec!["Works only while Apple still signs the version in the IPSW.".into()],
         }];
         let ios_device = ["iPhone", "iPad", "iPod"]
@@ -172,6 +175,7 @@ impl RestoreAdvisor {
                     needs_pwned_dfu: true,
                     hardware: None,
                     tools: &[],
+                    guide: Some("https://github.com/LukeZGD/Legacy-iOS-Kit/wiki"),
                     notes,
                 });
             }
@@ -225,6 +229,7 @@ impl RestoreAdvisor {
                 needs_pwned_dfu: false,
                 hardware: None,
                 tools: &["futurerestore"],
+                guide: Some("https://github.com/futurerestore/futurerestore#readme"),
                 notes,
             });
         }
@@ -262,6 +267,7 @@ impl RestoreAdvisor {
                 needs_pwned_dfu: true,
                 hardware,
                 tools: &[],
+                guide: Some("https://github.com/pwnerblu/surrealra1n/wiki"),
                 notes,
             });
         }
@@ -276,6 +282,7 @@ impl RestoreAdvisor {
                 needs_pwned_dfu: true,
                 hardware: None,
                 tools: &[],
+                guide: Some("https://github.com/LukeZGD/Legacy-iOS-Kit/wiki"),
                 notes: vec![
                     if blobless {
                         "This model needs no saved blobs: the exploit uses a version Apple \
@@ -376,6 +383,11 @@ fn turdus_merula(generation: Generation, tethered: bool, target: &Option<Vec<u32
         needs_pwned_dfu: true,
         hardware: None,
         tools: &["turdusra1n", "turdus_merula"],
+        guide: Some(if tethered {
+            "https://ios.cfw.guide/turdusmerula-tethered-linux"
+        } else {
+            "https://ios.cfw.guide/turdusmerula-linux"
+        }),
         notes,
     }
 }

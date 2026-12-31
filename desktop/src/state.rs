@@ -215,6 +215,18 @@ impl Devices {
         });
     }
 
+    #[cfg(test)]
+    pub fn fake_critical_restore(&mut self) {
+        let (stop, _) = watch::channel(false);
+        self.restoring = Some(Restoring {
+            title: "Restore",
+            stage: "Restoring filesystem".into(),
+            fraction: Some(0.5),
+            critical: true,
+            stop,
+        });
+    }
+
     /// Stop the restore, unless it has started writing to the device.
     pub fn stop_restore(&mut self) {
         if let Some(restoring) = &self.restoring

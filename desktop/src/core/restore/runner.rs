@@ -491,6 +491,8 @@ fn newest(dir: &Path, wanted: impl Fn(&str) -> bool) -> Option<PathBuf> {
 /// turdus merula names its block files itself; give the new one a fixed name.
 fn save_new_block(dir: &Path, since: SystemTime, name: &str) -> Result<(), String> {
     let block = dir.join("block");
+    // File times come from a coarse clock and can lag `since` by a few milliseconds.
+    let since = since - std::time::Duration::from_secs(2);
     let fresh = newest(&block, |file| file.ends_with(".bin")).filter(|path| {
         path.metadata()
             .and_then(|m| m.modified())

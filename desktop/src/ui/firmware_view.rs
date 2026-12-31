@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render, Rgba,
-    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    AnimationExt, App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    Render, Rgba, UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
-use super::controls::{button, dot, text_button};
+use super::controls::{button, dot, text_button, tooltip};
 use crate::core::appledb::{AppleDb, Build, FirmwareFile, Kind};
 use crate::core::device::ios_models;
 use crate::core::downloader::{self, Progress};
@@ -150,6 +150,7 @@ impl FirmwareView {
             "backspace" => {
                 self.query.pop();
             }
+            "escape" if !self.query.is_empty() => self.query.clear(),
             "enter" => {
                 if let Some((product, _)) = self.matches().first() {
                     self.show(product.to_string(), true, cx);
@@ -166,15 +167,25 @@ impl FirmwareView {
 
     fn matches(&self) -> Vec<(&'static str, &'static str)> {
         let query = self.query.to_lowercase();
-        ios_models()
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let mut found: Vec<_> = ios_models()
             .into_iter()
             .filter(|(product, name)| {
-                query.split_whitespace().all(|word| {
-                    product.to_lowercase().contains(word) || name.to_lowercase().contains(word)
-                })
+                let (product, name) = (product.to_lowercase(), name.to_lowercase());
+                words
+                    .iter()
+                    .all(|w| product.contains(w) || name.contains(w))
             })
-            .take(8)
-            .collect()
+            .collect();
+        // Whole words of the name first, so "mini 2" finds "iPad mini 2" before "iPad16,2".
+        let whole = |name: &str| {
+            let name = name.to_lowercase();
+            let parts: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).collect();
+            words.iter().filter(|w| parts.contains(w)).count()
+        };
+        found.sort_by_key(|(_, name)| std::cmp::Reverse(whole(name)));
+        found.truncate(8);
+        found
     }
 
     fn visible(&self) -> Vec<(Build, FirmwareFile)> {
@@ -295,12 +306,27 @@ impl FirmwareView {
                 t.betas = !t.betas
             }))
             .child(div().w(px(12.)))
-            .child(toggle("kind-ipsw", "IPSW", self.kind == Kind::Ipsw, |t| {
-                t.kind = Kind::Ipsw
-            }))
-            .child(toggle("kind-ota", "OTA", self.kind == Kind::Ota, |t| {
-                t.kind = Kind::Ota
-            }))
+            // One of two, so drawn as a single control.
+            .child(
+                div()
+                    .flex()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded_full()
+                    .bg(theme::raised())
+                    .child(
+                        toggle("kind-ipsw", "IPSW", self.kind == Kind::Ipsw, |t| {
+                            t.kind = Kind::Ipsw
+                        })
+                        .h(px(24.)),
+                    )
+                    .child(
+                        toggle("kind-ota", "OTA", self.kind == Kind::Ota, |t| {
+                            t.kind = Kind::Ota
+                        })
+                        .h(px(24.)),
+                    ),
+            )
     }
 
     fn selector(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -447,6 +473,16 @@ impl FirmwareView {
                                 .truncate()
                                 .child(format!("Verified and saved: {}", path.display())),
                         )
+                        .child({
+                            let path = path.clone();
+                            text_button(
+                                "show-in-folder",
+                                "Show in folder",
+                                true,
+                                theme::raised(),
+                                move |_, cx| cx.reveal_path(&path),
+                            )
+                        })
                         .when(is_ipsw, |d| {
                             d.child(text_button(
                                 "send-to-restore",
@@ -478,9 +514,7 @@ impl Render for FirmwareView {
         let busy = self.download.is_some();
         let list: gpui::AnyElement = match &self.builds {
             Builds::None => message("Choose a model to list its firmware."),
-            Builds::Loading => {
-                message("Loading the AppleDB catalog… The first time takes a while.")
-            }
+            Builds::Loading => loading(cx.reduce_motion()),
             Builds::Failed(error) => message(error),
             Builds::Ready(_) if rows.is_empty() => message("No firmware matches these filters."),
             Builds::Ready(_) => {
@@ -541,7 +575,9 @@ impl Render for FirmwareView {
                                         .bg(theme::raised())
                                         .text_size(px(13.))
                                         .when(busy, |d| {
-                                            d.opacity(0.4).cursor_default().tab_stop(false)
+                                            d.opacity(0.4).cursor_default().tab_stop(false).tooltip(
+                                                tooltip("Wait for the current download to finish"),
+                                            )
                                         })
                                         .when(!busy, |d| {
                                             d.hover(|s| s.opacity(0.85)).on_click(
@@ -585,6 +621,40 @@ impl Render for FirmwareView {
                     .child(list),
             )
     }
+}
+
+/// The first load downloads about 40 MB and reads it, which can take a minute.
+fn loading(reduce_motion: bool) -> gpui::AnyElement {
+    let bar = div()
+        .w(px(240.))
+        .h(px(4.))
+        .rounded_full()
+        .bg(theme::accent());
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .text_center()
+        .text_color(theme::text_muted())
+        .child("Getting the firmware list from AppleDB")
+        .child("The first time it downloads about 40 MB, which can take a minute.")
+        .child(if reduce_motion {
+            bar.into_any_element()
+        } else {
+            bar.with_animation(
+                "loading",
+                gpui::Animation::new(std::time::Duration::from_millis(1600))
+                    .repeat()
+                    .with_easing(gpui::pulsating_between(0.2, 1.0)),
+                |bar, delta| bar.opacity(delta),
+            )
+            .into_any_element()
+        })
+        .into_any_element()
 }
 
 fn panel() -> Div {
@@ -698,6 +768,9 @@ mod tests {
             view.kind = Kind::Ipsw;
             assert!(builds(view).is_empty());
             assert!(view.chosen);
+            // Whole words of the name rank first.
+            view.query = "mini 2".into();
+            assert!(view.matches()[0].1.starts_with("iPad mini 2 "));
         });
     }
 }

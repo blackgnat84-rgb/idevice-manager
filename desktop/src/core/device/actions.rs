@@ -37,6 +37,15 @@ impl Action {
         }
     }
 
+    /// Why the command cannot run on this device now, for a disabled button's tooltip.
+    pub fn unavailable(self, device: &Device) -> &'static str {
+        match self {
+            Action::ExitRecovery => "Only for a device in recovery mode",
+            _ if device.mode != Mode::Normal => "Only for a device that has started normally",
+            _ => "Unlock the device and tap Trust first",
+        }
+    }
+
     pub(super) async fn run(
         self,
         tools: &Tools,

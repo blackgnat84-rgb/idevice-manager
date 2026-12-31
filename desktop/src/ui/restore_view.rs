@@ -7,7 +7,7 @@ use gpui::{
     Window, div, prelude::*, px, relative,
 };
 
-use super::controls::{button, device_icon, dot, icon, text_button};
+use super::controls::{button, device_icon, dot, icon, text_button, tooltip};
 use crate::core::device::Device;
 use crate::core::process::Tools;
 use crate::core::restore::{
@@ -104,9 +104,18 @@ impl RestoreView {
             return Advice::default();
         };
         let target = self.ipsw.as_ref().and_then(|(_, info)| info.as_ref().ok());
+        let chip = device.chip_id().and_then(Chip::from_cpid);
+        if let (Some(info), Some(product)) = (target, &device.product_type)
+            && !info.products.contains(product)
+        {
+            return Advice {
+                chip,
+                ..Advice::default()
+            };
+        }
         RestoreAdvisor::analyze(
             device.product_type.as_deref().unwrap_or_default(),
-            device.chip_id().and_then(Chip::from_cpid),
+            chip,
             device.ios_version.as_deref(),
             target.map(|info| info.version.as_str()),
         )
@@ -338,23 +347,55 @@ impl RestoreView {
                     .text_color(theme::text_muted())
                     .child(heading),
             );
+            if tethered {
+                list = list.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child("The device needs this computer to start after every restart."),
+                );
+            }
             for (ix, method) in entries {
                 let selected = chosen == Some(ix);
                 let mut badges = Vec::new();
+                let mut add = |text: String, color, explanation: &'static str| {
+                    let id = SharedString::from(format!("badge-{ix}-{}", badges.len()));
+                    badges.push(badge(text, color).id(id).tooltip(tooltip(explanation)));
+                };
                 if advice.recommended == Some(ix) {
-                    badges.push(badge("Recommended".into(), theme::green()));
+                    add(
+                        "Recommended".into(),
+                        theme::green(),
+                        "The best fit for this device and firmware.",
+                    );
                 }
                 if method.needs_blob {
-                    badges.push(badge("SHSH blob".into(), theme::amber()));
+                    add(
+                        "SHSH blob".into(),
+                        theme::amber(),
+                        "A signing ticket (.shsh2) saved for this exact device and version. Blobs can only be saved while Apple still signs that version.",
+                    );
                 }
                 if method.needs_pwned_dfu {
-                    badges.push(badge("Pwned DFU".into(), theme::amber()));
+                    add(
+                        "Pwned DFU".into(),
+                        theme::amber(),
+                        "The device must be in DFU mode with a bootrom exploit applied first, for example checkm8.",
+                    );
                 }
                 if let Some(hardware) = method.hardware {
-                    badges.push(badge(format!("Needs {hardware}"), theme::red()));
+                    add(
+                        format!("Needs {hardware}"),
+                        theme::red(),
+                        "This chip can only be exploited with extra USB hardware.",
+                    );
                 }
                 if !method.runs_here() {
-                    badges.push(badge("Guide only".into(), theme::text_muted()));
+                    add(
+                        "Guide only".into(),
+                        theme::text_muted(),
+                        "This app explains this method but does not run it.",
+                    );
                 }
                 list = list.child(
                     button(("method", ix), method.title.clone())
@@ -426,6 +467,15 @@ impl RestoreView {
             .when(method.runs_here(), |d| {
                 d.child(div().flex().gap_4().children(tools))
             });
+        if let Some(url) = method.guide {
+            card = card.child(div().flex().child(text_button(
+                "open-guide",
+                "Open guide",
+                true,
+                theme::raised(),
+                move |_, cx| cx.open_url(url),
+            )));
+        }
         if !method.runs_here() {
             return card;
         }
@@ -441,10 +491,18 @@ impl RestoreView {
                 }),
             ));
         }
+        let erases = method.backend != crate::core::restore::Backend::Idevicerestore || self.erase;
+        let mut acknowledgement = String::from("I have read the notes.");
+        if erases {
+            acknowledgement += " This erases everything on the device.";
+        }
+        if method.tethered {
+            acknowledgement += " Afterwards the device needs this computer to start every time.";
+        }
+        acknowledgement += " An interrupted restore can leave it unusable until restored again.";
         card = card.child(checkbox(
             "acknowledge",
-            "I have read the notes. Restoring can erase everything on the device, and an \
-             interrupted restore can leave it unusable until restored again.",
+            acknowledgement,
             self.acknowledged,
             !busy,
             cx.listener(|this, _, _, cx| {
@@ -543,7 +601,9 @@ impl RestoreView {
 const STAGE_IDS: [&str; 5] = ["stage-0", "stage-1", "stage-2", "stage-3", "stage-4"];
 
 impl Render for RestoreView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Side by side needs room; the details column is unreadable below this.
+        let stacked = window.viewport_size().width < px(1100.);
         let devices = self.devices.read(cx);
         let device = devices.selected().cloned();
         let busy = devices.restoring().is_some();
@@ -563,26 +623,40 @@ impl Render for RestoreView {
             return page;
         }
         let details = self.chosen(&advice).cloned().map(|m| self.details(&m, cx));
+        let mismatch = advice.methods.is_empty();
         page.child(
             div()
                 .flex()
+                .when(stacked, |d| d.flex_col())
                 .gap_4()
                 .items_start()
                 .child(
                     div()
-                        .w(px(300.))
-                        .flex_none()
+                        .when(stacked, |d| d.w_full())
+                        .when(!stacked, |d| d.w(px(300.)).flex_none())
                         .child(self.methods(&advice, busy, cx)),
                 )
-                .child(div().flex_1().min_w_0().children(details).when(
-                    advice.recommended.is_none() && self.method.is_none(),
-                    |d| {
-                        d.child(card().child(
-                            "No method can install this version on this device. Choose a method on \
-                         the left to see why, or pick a version Apple still signs.",
-                        ))
-                    },
-                )),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(stacked, |d| d.w_full())
+                        .children(details)
+                        .when(mismatch, |d| {
+                            d.child(card().child(
+                                "Choose firmware for this device to see how it can be restored.",
+                            ))
+                        })
+                        .when(
+                            !mismatch && advice.recommended.is_none() && self.method.is_none(),
+                            |d| {
+                                d.child(card().child(
+                                    "No method can install this version on this device. Choose a \
+                                 method to see why, or pick a version Apple still signs.",
+                                ))
+                            },
+                        ),
+                ),
         )
     }
 }
@@ -611,12 +685,13 @@ fn badge(text: String, color: Rgba) -> Div {
 
 fn checkbox(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     checked: bool,
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    button(id, label)
+    let label = label.into();
+    button(id, label.clone())
         .role(Role::CheckBox)
         .aria_toggled(if checked {
             Toggled::True
@@ -716,6 +791,12 @@ mod tests {
                     .unwrap()
                     .contains("Disconnect every other device")
             );
+            // Firmware for another model offers no method.
+            let other = dir.path().join("other.ipsw");
+            crate::core::restore::write_test_ipsw(&other, "iPad2,7", "9.3.5");
+            view.set_ipsw(other, cx);
+            assert!(view.advice(device.as_ref()).methods.is_empty());
+            view.set_ipsw(dir.path().join("fw.ipsw"), cx);
         });
         cx.run_until_parked();
     }

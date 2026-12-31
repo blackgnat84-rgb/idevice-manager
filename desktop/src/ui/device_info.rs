@@ -148,13 +148,18 @@ impl DeviceInfo {
                     ),
             )
             .child(self.refresh_button())
-            .child(text_button(
-                "shut-down",
-                "Shut Down",
-                can_shut_down,
-                theme::raised(),
-                move |window, cx| request(Action::ShutDown, window, cx),
-            ))
+            .child(
+                text_button(
+                    "shut-down",
+                    "Shut Down",
+                    can_shut_down,
+                    theme::raised(),
+                    move |window, cx| request(Action::ShutDown, window, cx),
+                )
+                .when(!can_shut_down, |d| {
+                    d.tooltip(tooltip(Action::ShutDown.unavailable(device)))
+                }),
+            )
     }
 
     fn refresh_button(&self) -> impl IntoElement + use<> {
