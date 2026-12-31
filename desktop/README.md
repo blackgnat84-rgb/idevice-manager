@@ -2,7 +2,8 @@
 
 A native rewrite of the Python app in the parent directory, built with
 [GPUI](https://gpui.rs). It detects devices, restarts them or changes their mode, downloads
-firmware listed by [AppleDB](https://appledb.dev) and restores it. The other tools are placeholders. Use the Python app until they are ported.
+firmware listed by [AppleDB](https://appledb.dev) and restores it, keeps saved SHSH blobs, and
+boots SSH ramdisks.
 
 ## Build and run
 
@@ -16,7 +17,7 @@ It runs these command-line tools, looking in the directory named by `IDM_TOOLS_D
 then in `PATH`:
 
 ```bash
-sudo apt install libimobiledevice-utils irecovery usbmuxd idevicerestore aria2
+sudo apt install libimobiledevice-utils irecovery usbmuxd idevicerestore aria2 libusbmuxd-tools openssh-client
 ```
 
 Restore / Flash also runs `futurerestore` and turdus merula (`turdusra1n`, `turdus_merula`) when
@@ -35,6 +36,13 @@ cargo run -- --demo
 
 GPUI needs a working Vulkan or OpenGL driver. On X11 desktops without a compositor or GTK frame
 support, the system titlebar appears above the app's own.
+
+The Tools view lists every tool the app uses, whether it is installed, and how to install it.
+
+Saved SHSH blobs live in `~/.local/share/idevice-manager/blobs/<ECID>/`; the folder is the index.
+The SSH Ramdisk view sends iBSS, iBEC, ramdisk, DeviceTree and kernelcache with irecovery to a
+device already in pwned DFU or kDFU mode, then tunnels port 2222 to the device's port 22 with
+iproxy.
 
 AppleDB responses are cached for a day in `~/.cache/idevice-manager/appledb`. The firmware list
 is a 41 MB download, so the first listing takes a while. Downloads go to `~/Downloads` as

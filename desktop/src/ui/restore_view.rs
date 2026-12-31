@@ -14,11 +14,12 @@ use crate::core::restore::{
     Advice, Blob, Chip, Ipsw, Method, Request, RestoreAdvisor, newest_ipsw, prepare, read_blob,
     read_ipsw,
 };
-use crate::state::Devices;
+use crate::state::{Devices, Vault};
 use crate::theme::{self, Fonts};
 
 pub struct RestoreView {
     devices: Entity<Devices>,
+    vault: Entity<Vault>,
     fonts: Fonts,
     tools: Tools,
     ipsw: Option<(PathBuf, Result<Ipsw, String>)>,
@@ -32,10 +33,17 @@ pub struct RestoreView {
 }
 
 impl RestoreView {
-    pub fn new(devices: Entity<Devices>, fonts: Fonts, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        devices: Entity<Devices>,
+        vault: Entity<Vault>,
+        fonts: Fonts,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        cx.observe(&vault, |_, _, cx| cx.notify()).detach();
         Self {
             devices,
+            vault,
             fonts,
             tools: Tools::from_env(),
             ipsw: None,
@@ -52,6 +60,13 @@ impl RestoreView {
         let info = read_ipsw(&path);
         self.ipsw = Some((path, info));
         self.method = None;
+        self.reset(cx);
+    }
+
+    /// Use this SHSH blob, for example one from the vault.
+    pub fn set_blob(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let info = read_blob(&path);
+        self.blob = Some((path, info));
         self.reset(cx);
     }
 
@@ -324,6 +339,62 @@ impl RestoreView {
                     ),
                 ],
             ))
+            .children(self.saved_blobs(enabled, cx))
+    }
+
+    /// Blobs in the vault for the selected device, one click to use.
+    fn saved_blobs(&self, enabled: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let ecid = self.devices.read(cx).selected()?.ecid;
+        let chosen = self.blob.as_ref().map(|(path, _)| path.clone());
+        let saved: Vec<_> = self.vault.read(cx).for_device(ecid).cloned().collect();
+        if saved.is_empty() {
+            return None;
+        }
+        let buttons = saved.into_iter().enumerate().map(|(ix, blob)| {
+            let label = match (&blob.version, &blob.build) {
+                (Some(v), Some(b)) => format!("iOS {v} ({b})"),
+                (Some(v), None) => format!("iOS {v}"),
+                _ => blob
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            let selected = chosen.as_ref() == Some(&blob.path);
+            button(("saved-blob", ix), format!("Use saved blob {label}"))
+                .aria_selected(selected)
+                .h(px(26.))
+                .px_3()
+                .rounded_full()
+                .text_size(px(12.))
+                .bg(if selected {
+                    theme::accent()
+                } else {
+                    theme::raised()
+                })
+                .when(enabled, |d| {
+                    d.hover(|s| s.opacity(0.85)).on_click(
+                        cx.listener(move |this, _, _, cx| this.set_blob(blob.path.clone(), cx)),
+                    )
+                })
+                .child(label)
+        });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(90.))
+                        .flex_none()
+                        .text_color(theme::text_muted())
+                        .child("Saved"),
+                )
+                .children(buttons),
+        )
     }
 
     fn methods(&self, advice: &Advice, busy: bool, cx: &mut Context<Self>) -> Div {
@@ -789,7 +860,8 @@ mod tests {
                         ui: "a".into(),
                         mono: "b".into(),
                     };
-                    cx.new(|cx| RestoreView::new(devices, fonts, cx))
+                    let vault = cx.new(|_| Vault::new(std::path::PathBuf::from("/nonexistent")));
+                    cx.new(|cx| RestoreView::new(devices, vault, fonts, cx))
                 })
             })
             .await

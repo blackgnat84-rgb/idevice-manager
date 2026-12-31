@@ -27,7 +27,7 @@ pub enum Report {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Check {
+pub(super) enum Check {
     /// Exit code 0 and a line ending "DONE".
     Idevicerestore,
     /// It can exit with 0 after a failure, so only its last words count.
@@ -36,7 +36,7 @@ enum Check {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Arg {
+pub(super) enum Arg {
     Text(String),
     Path(PathBuf),
     /// Hidden in the log.
@@ -48,27 +48,30 @@ enum Arg {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Step {
-    tool: &'static str,
-    args: Vec<Arg>,
-    check: Check,
+pub(super) struct Step {
+    pub(super) tool: &'static str,
+    pub(super) args: Vec<Arg>,
+    pub(super) check: Check,
     /// Writes to the device from the start.
-    critical: bool,
+    pub(super) critical: bool,
     /// Keep the file this step adds to the `block` folder under this name.
-    saves: Option<&'static str>,
+    pub(super) saves: Option<&'static str>,
+    /// Wait this long afterwards, for example while the device restarts into a new mode.
+    pub(super) pause: Option<std::time::Duration>,
 }
 
-fn step(tool: &'static str, args: Vec<Arg>) -> Step {
+pub(super) fn step(tool: &'static str, args: Vec<Arg>) -> Step {
     Step {
         tool,
         args,
         check: Check::ExitCode,
         critical: false,
         saves: None,
+        pause: None,
     }
 }
 
-fn text(args: &[&str]) -> Vec<Arg> {
+pub(super) fn text(args: &[&str]) -> Vec<Arg> {
     args.iter().map(|a| Arg::Text(a.to_string())).collect()
 }
 
@@ -79,8 +82,8 @@ pub struct Stage {
     pub title: &'static str,
     /// What the user does before starting it.
     pub instruction: &'static str,
-    steps: Vec<Step>,
-    dir: PathBuf,
+    pub(super) steps: Vec<Step>,
+    pub(super) dir: PathBuf,
 }
 
 /// What the user chose, for [`prepare`].
@@ -346,7 +349,7 @@ fn cache_dir() -> PathBuf {
     base.join("idevice-manager").join("restore")
 }
 
-fn data_dir() -> PathBuf {
+pub(super) fn data_dir() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map_or_else(|| home().join(".local/share"), PathBuf::from);
     base.join("idevice-manager")
@@ -440,6 +443,9 @@ impl Job {
         }
         if let Some(name) = step.saves {
             save_new_block(dir, started, name)?;
+        }
+        if let Some(pause) = step.pause {
+            tokio::time::sleep(pause).await;
         }
         Ok(())
     }

@@ -6,15 +6,19 @@ use gpui::{
     white,
 };
 
+use super::blobs_view::BlobsView;
 use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
 use super::device_info::DeviceInfo;
 use super::firmware_view::FirmwareView;
 use super::log_drawer::LogDrawer;
+use super::ramdisk_view::RamdiskView;
 use super::restore_view::RestoreView;
+use super::tools_view::ToolsView;
 use super::window_frame::{corner_radius, window_frame};
 use crate::core::appledb::AppleDb;
 use crate::core::device::Action;
-use crate::state::{Devices, Log};
+use crate::core::restore::vault_dir;
+use crate::state::{Devices, Log, Vault};
 use crate::theme::{self, Fonts};
 use crate::tools::{SECTIONS, Tool};
 use tokio::runtime::Handle;
@@ -70,6 +74,9 @@ pub struct Shell {
     device_info: Entity<DeviceInfo>,
     restore: Entity<RestoreView>,
     firmware: Entity<FirmwareView>,
+    blobs: Entity<BlobsView>,
+    ramdisk: Entity<RamdiskView>,
+    tools: Entity<ToolsView>,
     drawer: Entity<LogDrawer>,
     confirm: Option<Confirm>,
     fonts: Fonts,
@@ -113,7 +120,32 @@ impl Shell {
                 },
             )
         });
-        let restore = cx.new(|cx| RestoreView::new(devices.clone(), fonts.clone(), cx));
+        let vault = cx.new(|_| Vault::new(vault_dir()));
+        let restore =
+            cx.new(|cx| RestoreView::new(devices.clone(), vault.clone(), fonts.clone(), cx));
+        let blobs = {
+            let shell = cx.entity().downgrade();
+            let restore = restore.clone();
+            cx.new(|cx| {
+                BlobsView::new(
+                    devices.clone(),
+                    vault,
+                    fonts.clone(),
+                    cx,
+                    move |path, window, cx| {
+                        restore.update(cx, |restore, cx| restore.set_blob(path, cx));
+                        let _ = shell.update(cx, |shell, cx| {
+                            shell.show(Tool::Restore, cx);
+                            // The clicked button is gone; keep keyboard shortcuts working.
+                            window.focus(&shell.focus, cx);
+                        });
+                    },
+                )
+            })
+        };
+        let ramdisk =
+            cx.new(|cx| RamdiskView::new(devices.clone(), runtime.clone(), fonts.clone(), cx));
+        let tools = cx.new(|_| ToolsView::new(fonts.clone()));
         let firmware = {
             let shell = cx.entity().downgrade();
             let restore = restore.clone();
@@ -124,9 +156,13 @@ impl Shell {
                     runtime.clone(),
                     fonts.clone(),
                     cx,
-                    move |path, _, cx| {
+                    move |path, window, cx| {
                         restore.update(cx, |restore, cx| restore.set_ipsw(path, cx));
-                        let _ = shell.update(cx, |shell, cx| shell.show(Tool::Restore, cx));
+                        let _ = shell.update(cx, |shell, cx| {
+                            shell.show(Tool::Restore, cx);
+                            // The clicked button is gone; keep keyboard shortcuts working.
+                            window.focus(&shell.focus, cx);
+                        });
                     },
                 )
             })
@@ -143,6 +179,9 @@ impl Shell {
             device_info,
             restore,
             firmware,
+            blobs,
+            ramdisk,
+            tools,
             confirm: None,
             drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
             fonts,
@@ -657,20 +696,8 @@ impl Shell {
             })
             .when(!active, |d| d.hover(|s| s.bg(theme::hover())))
             .on_click(cx.listener(move |this, _, _, cx| this.show(tool, cx)))
-            .when(!tool.built(), |d| d.opacity(0.6))
             .child(icon(tool.icon(), px(18.), color))
             .child(div().flex_1().min_w_0().truncate().child(tool.label()))
-            .when(!tool.built(), |d| {
-                d.child(
-                    div()
-                        .px(px(6.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme::border())
-                        .text_size(px(10.))
-                        .child("Soon"),
-                )
-            })
     }
 
     fn quick_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -769,19 +796,9 @@ impl Shell {
                 Tool::DeviceInfo => self.device_info.clone().into_any_element(),
                 Tool::Restore => self.restore.clone().into_any_element(),
                 Tool::Downloader => self.firmware.clone().into_any_element(),
-                _ => div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .p_6()
-                    .text_center()
-                    .child(icon(tool.icon(), px(40.), theme::text_muted()))
-                    .child(div().max_w(px(420.)).child(tool.placeholder()))
-                    .child(div().text_color(theme::text_muted()).child("Not built yet"))
-                    .into_any_element(),
+                Tool::Diagnostics => self.tools.clone().into_any_element(),
+                Tool::Ramdisk => self.ramdisk.clone().into_any_element(),
+                Tool::Blobs => self.blobs.clone().into_any_element(),
             })
     }
 }

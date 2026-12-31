@@ -22,7 +22,11 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotFound(tool) => {
-                write!(f, "'{tool}' was not found. Install {}.", package(tool))
+                write!(
+                    f,
+                    "'{tool}' was not found. Install it: {}",
+                    install_hint(tool)
+                )
             }
             Error::Start(tool, error) => write!(f, "Could not start '{tool}': {error}"),
         }
@@ -31,18 +35,77 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn package(tool: &'static str) -> &'static str {
-    match tool {
-        "idevice_id" | "ideviceinfo" | "ideviceenterrecovery" | "idevicediagnostics" => {
-            "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)"
-        }
-        "irecovery" => "libirecovery (Debian/Ubuntu: irecovery)",
-        "aria2c" => "aria2 (Debian/Ubuntu: aria2)",
-        "idevicerestore" => "idevicerestore (Debian/Ubuntu: idevicerestore)",
-        "futurerestore" => "futurerestore (github.com/futurerestore/futurerestore)",
-        "turdusra1n" | "turdus_merula" => "turdus merula (sep.lol)",
-        other => other,
-    }
+/// Every external tool the app runs: name, what it is for, and how to install it.
+pub const KNOWN_TOOLS: &[(&str, &str, &str)] = &[
+    (
+        "idevice_id",
+        "Lists devices in normal mode",
+        "sudo apt install libimobiledevice-utils",
+    ),
+    (
+        "ideviceinfo",
+        "Reads device details",
+        "sudo apt install libimobiledevice-utils",
+    ),
+    (
+        "ideviceenterrecovery",
+        "Enter Recovery",
+        "sudo apt install libimobiledevice-utils",
+    ),
+    (
+        "idevicediagnostics",
+        "Reboot, Shut Down and battery health",
+        "sudo apt install libimobiledevice-utils",
+    ),
+    (
+        "irecovery",
+        "Recovery and DFU devices, ramdisk boot",
+        "sudo apt install irecovery",
+    ),
+    (
+        "iproxy",
+        "SSH tunnel to a booted ramdisk",
+        "sudo apt install libusbmuxd-tools",
+    ),
+    (
+        "ssh",
+        "Open SSH Terminal",
+        "sudo apt install openssh-client",
+    ),
+    ("aria2c", "Firmware downloads", "sudo apt install aria2"),
+    (
+        "idevicerestore",
+        "Signed restores and updates",
+        "sudo apt install idevicerestore",
+    ),
+    (
+        "futurerestore",
+        "SHSH blob restores",
+        "https://github.com/futurerestore/futurerestore/releases",
+    ),
+    (
+        "tsschecker",
+        "Saving SHSH blobs",
+        "https://github.com/1Conan/tsschecker/releases",
+    ),
+    (
+        "turdusra1n",
+        "turdus merula restores (A9, A10)",
+        "https://sep.lol",
+    ),
+    (
+        "turdus_merula",
+        "turdus merula restores (A9, A10)",
+        "https://sep.lol",
+    ),
+];
+
+/// How to install a tool: an apt command or a download page.
+pub fn install_hint(tool: &str) -> &'static str {
+    KNOWN_TOOLS
+        .iter()
+        .find(|(name, _, _)| *name == tool)
+        .map_or("it", |(_, _, install)| install)
 }
 
 /// Where the tools are: the `IDM_TOOLS_DIR` directory first, then `PATH`.
@@ -102,6 +165,44 @@ impl Tools {
         let mut command = Command::new(self.find(tool)?);
         command.args(args.into_iter().map(Into::into));
         execute(command, tool, limit, on_line).await
+    }
+
+    /// Start a tool that runs until the returned child is dropped, such as a tunnel.
+    /// Needs to be called inside the Tokio runtime.
+    pub fn spawn<A: Into<OsString>>(
+        &self,
+        tool: &'static str,
+        args: impl IntoIterator<Item = A>,
+    ) -> Result<tokio::process::Child, Error> {
+        Command::new(self.find(tool)?)
+            .args(args.into_iter().map(Into::into))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| Error::Start(tool, error))
+    }
+
+    /// Run a command in a new terminal window, which outlives the app.
+    /// shortcut: Linux terminals only; add macOS (open -a Terminal) and Windows when needed.
+    pub fn open_in_terminal(&self, command: &[&str]) -> Result<(), String> {
+        let terminals: [(&'static str, &str); 4] = [
+            ("x-terminal-emulator", "-e"),
+            ("gnome-terminal", "--"),
+            ("konsole", "-e"),
+            ("xterm", "-e"),
+        ];
+        let (path, flag) = terminals
+            .iter()
+            .find_map(|(name, flag)| Some((self.find(name).ok()?, *flag)))
+            .ok_or("No terminal emulator was found. Install xterm or gnome-terminal.")?;
+        std::process::Command::new(path)
+            .arg(flag)
+            .args(command)
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("Could not open a terminal: {e}"))
     }
 
     /// For restores: no practical time limit, run in `dir`, and line-buffer the tool's
@@ -352,6 +453,10 @@ mod tests {
         assert!(matches!(error, Error::NotFound("iproxy")));
         std::fs::write(fake.path().join("idevicerestore"), "not executable").unwrap();
         let error = fake.tools().find("idevicerestore").unwrap_err();
-        assert!(error.to_string().contains("Install idevicerestore"));
+        assert!(
+            error
+                .to_string()
+                .contains("sudo apt install idevicerestore")
+        );
     }
 }
