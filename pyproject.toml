@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idevice-manager"
+version = "0.1.0"
+description = "Cross-platform desktop utility for managing iOS devices and firmware"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PyQt6>=6.5"]
+dev = ["pytest>=7", "ruff"]
+
+[project.scripts]
+idevice-manager = "idevice_manager.cli:main"
+
+[project.gui-scripts]
+idevice-manager-gui = "idevice_manager.ui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
