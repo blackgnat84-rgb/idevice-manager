@@ -8,6 +8,8 @@ servers. Restore, reboot, shutdown and SSH ramdisk boots have only been tested a
 simulated tools. Back up a device before restoring it. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+A Rust version with a new interface is being built in [desktop/](desktop/README.md).
+
 ## Setup
 
 On Debian or Ubuntu:

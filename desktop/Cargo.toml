@@ -1,0 +1,17 @@
+[package]
+name = "idevice-manager"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+
+# GPUI draws far too slowly without optimisation, so optimise dependencies in dev builds.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

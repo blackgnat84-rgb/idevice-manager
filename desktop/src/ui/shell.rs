@@ -1,0 +1,577 @@
+//! The window: titlebar, device rail, tool sidebar, main view and log drawer.
+
+use gpui::{
+    App, Context, Decorations, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
+    MouseButton, Pixels, Render, Rgba, Window, WindowControlArea, actions, div, prelude::*, px,
+    white,
+};
+
+use super::controls::{button, dot, icon, tooltip};
+use super::log_drawer::LogDrawer;
+use super::window_frame::{corner_radius, window_frame};
+use crate::state::{Devices, Log, Mode};
+use crate::theme::{self, Fonts};
+use crate::tools::{SECTIONS, Tool};
+
+actions!(shell, [Quit, ToggleLog, FocusNext, FocusPrevious]);
+
+/// Show the tool at this position in the sidebar.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = shell, no_json)]
+pub struct ShowTool(pub usize);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("ctrl-`", ToggleLog, None),
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+    ]);
+    let numbers = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6"];
+    cx.bind_keys(
+        numbers
+            .into_iter()
+            .enumerate()
+            .map(|(ix, keys)| KeyBinding::new(keys, ShowTool(ix), None)),
+    );
+}
+
+pub struct Shell {
+    devices: Entity<Devices>,
+    drawer: Entity<LogDrawer>,
+    fonts: Fonts,
+    tool: Tool,
+    demo: bool,
+    /// The left button went down on the titlebar; moving now drags the window.
+    titlebar_pressed: bool,
+    focus: FocusHandle,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Shell {
+    pub fn new(
+        devices: Entity<Devices>,
+        log: Entity<Log>,
+        demo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fonts = Fonts::detect(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        Self {
+            devices,
+            drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
+            fonts,
+            tool: Tool::DeviceInfo,
+            demo,
+            titlebar_pressed: false,
+            focus,
+        }
+    }
+
+    fn show(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.tool = tool;
+        cx.notify();
+    }
+
+    // -- titlebar ----------------------------------------------------------
+
+    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Without client decorations on Linux, the window manager adds its own controls.
+        let own_controls = cfg!(target_os = "windows")
+            || matches!(window.window_decorations(), Decorations::Client { .. });
+        let corner = corner_radius(window);
+
+        let drag_area = div()
+            .id("titlebar-drag")
+            .window_control_area(WindowControlArea::Drag)
+            .absolute()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.titlebar_pressed = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.titlebar_pressed = false),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.titlebar_pressed = false),
+            )
+            .on_mouse_move(cx.listener(|this, _, window, _| {
+                // Waiting for a movement leaves double-clicks intact.
+                if std::mem::take(&mut this.titlebar_pressed) {
+                    window.start_window_move();
+                }
+            }))
+            .on_click(|event, window, _| {
+                if event.is_right_click() {
+                    window.show_window_menu(event.position());
+                } else if event.click_count() == 2 {
+                    window.zoom_window();
+                }
+            });
+
+        div()
+            .relative()
+            .h(theme::TITLEBAR_HEIGHT)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .bg(theme::rail())
+            .rounded_t(corner)
+            .pl(if cfg!(target_os = "macos") {
+                px(80.)
+            } else {
+                px(12.)
+            })
+            .child(drag_area)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("iDevice Manager"),
+                    )
+                    .child(self.status_pill(cx)),
+            )
+            .when(own_controls, |d| {
+                d.child(self.window_controls(window, corner))
+            })
+    }
+
+    fn status_pill(&self, cx: &App) -> impl IntoElement {
+        let (color, text) = match self.devices.read(cx).selected() {
+            Some(device) => {
+                let demo = if self.demo { "Demo • " } else { "" };
+                (
+                    device.mode.color(),
+                    format!("{demo}{} • {}", device.product_type, device.mode.label()),
+                )
+            }
+            None => (theme::text_muted(), "No device connected".to_string()),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(20.))
+            .px_2()
+            .rounded_full()
+            .bg(theme::raised())
+            .text_size(px(11.))
+            .child(dot(color))
+            .child(text)
+    }
+
+    fn window_controls(&self, window: &Window, corner: Pixels) -> impl IntoElement {
+        let supported = window.window_controls();
+        let control = |id, label, path, area, hover: Rgba| {
+            button(id, label)
+                .window_control_area(area)
+                .w(px(44.))
+                .h_full()
+                .hover(move |s| s.bg(hover))
+                .child(icon(path, px(14.), theme::text()))
+        };
+        let (label, path) = if window.is_maximized() {
+            ("Restore window", "icons/restore.svg")
+        } else {
+            ("Maximize", "icons/maximize.svg")
+        };
+        div()
+            .relative()
+            .h_full()
+            .flex()
+            .when(supported.minimize, |d| {
+                d.child(
+                    control(
+                        "minimize",
+                        "Minimize",
+                        "icons/minimize.svg",
+                        WindowControlArea::Min,
+                        theme::selected(),
+                    )
+                    .on_click(|_, window, _| window.minimize_window()),
+                )
+            })
+            .when(supported.maximize, |d| {
+                d.child(
+                    control(
+                        "maximize",
+                        label,
+                        path,
+                        WindowControlArea::Max,
+                        theme::selected(),
+                    )
+                    .on_click(|_, window, _| window.zoom_window()),
+                )
+            })
+            .child(
+                control(
+                    "close",
+                    "Close",
+                    "icons/close.svg",
+                    WindowControlArea::Close,
+                    theme::red(),
+                )
+                .rounded_tr(corner)
+                .on_click(|_, window, _| window.remove_window()),
+            )
+    }
+
+    // -- device rail -------------------------------------------------------
+
+    fn device_rail(&self, corner: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let devices = self.devices.read(cx);
+        let selected = devices.selected_index();
+        let entries: Vec<_> = devices
+            .list()
+            .iter()
+            .enumerate()
+            .map(|(ix, device)| {
+                let path = if device.product_type.starts_with("iPad") {
+                    "icons/tablet.svg"
+                } else {
+                    "icons/phone.svg"
+                };
+                let text = format!("{}, {}", device.name, device.mode.label());
+                (ix, path, text, device.mode)
+            })
+            .collect();
+
+        div()
+            .id("device-rail")
+            .w(theme::RAIL_WIDTH)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .py_2()
+            .bg(theme::rail())
+            .rounded_bl(corner)
+            .overflow_y_scroll()
+            .children(entries.into_iter().map(|(ix, path, text, mode)| {
+                self.rail_device(ix, path, text, mode, ix == selected, cx)
+            }))
+            .child(
+                button("offline-lookup", "Browse firmware without a device")
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(theme::sidebar())
+                    .hover(|s| s.bg(theme::raised()))
+                    .tooltip(tooltip("Browse firmware without a device"))
+                    .on_click(cx.listener(|this, _, _, cx| this.show(Tool::Downloader, cx)))
+                    .child(icon("icons/plus.svg", px(20.), theme::green())),
+            )
+    }
+
+    fn rail_device(
+        &self,
+        ix: usize,
+        path: &'static str,
+        text: String,
+        mode: Mode,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .when(selected, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(8.))
+                        .w(px(4.))
+                        .h(px(28.))
+                        .rounded_r(px(4.))
+                        .bg(white()),
+                )
+            })
+            .child(
+                button(("device", ix), text.clone())
+                    .aria_selected(selected)
+                    .relative()
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(if selected {
+                        theme::accent()
+                    } else {
+                        theme::raised()
+                    })
+                    .when(!selected, |d| d.hover(|s| s.bg(theme::border())))
+                    .tooltip(tooltip(text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.devices.update(cx, |devices, cx| {
+                            devices.select(ix);
+                            cx.notify();
+                        })
+                    }))
+                    .child(icon(path, px(22.), theme::text()))
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(-2.))
+                            .bottom(px(-2.))
+                            .size(px(14.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(theme::rail())
+                            .bg(mode.color()),
+                    ),
+            )
+    }
+
+    // -- sidebar -----------------------------------------------------------
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut nav = div()
+            .id("tools")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_2()
+            .py_3()
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+        for (ix, (title, tools)) in SECTIONS.iter().enumerate() {
+            nav = nav.child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .when(ix > 0, |d| d.pt_4())
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_muted())
+                    .child(*title),
+            );
+            for tool in *tools {
+                nav = nav.child(self.nav_item(*tool, cx));
+            }
+        }
+        div()
+            .w(theme::SIDEBAR_WIDTH)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .bg(theme::sidebar())
+            .child(nav)
+            .child(self.quick_actions(cx))
+    }
+
+    fn nav_item(&self, tool: Tool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let active = self.tool == tool;
+        let color = if active {
+            theme::text()
+        } else {
+            theme::text_muted()
+        };
+        button(tool.label(), tool.label())
+            .aria_selected(active)
+            .justify_start()
+            .gap(px(10.))
+            .h(px(34.))
+            .px_2()
+            .rounded_md()
+            .text_color(color)
+            .when(active, |d| {
+                d.bg(theme::selected()).font_weight(FontWeight::MEDIUM)
+            })
+            .when(!active, |d| d.hover(|s| s.bg(theme::hover())))
+            .on_click(cx.listener(move |this, _, _, cx| this.show(tool, cx)))
+            .child(icon(tool.icon(), px(18.), color))
+            .child(tool.label())
+    }
+
+    fn quick_actions(&self, cx: &App) -> impl IntoElement {
+        let name = match self.devices.read(cx).selected() {
+            Some(device) => device.name.clone(),
+            None => "No device".into(),
+        };
+        // Not clickable until the device commands exist.
+        let action = |label: &'static str, path| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .py(px(6.))
+                .opacity(0.5)
+                .child(icon(path, px(16.), theme::text()))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .text_center()
+                        .text_size(px(11.))
+                        .line_height(px(13.))
+                        .child(label),
+                )
+        };
+        div()
+            .flex_none()
+            .px_2()
+            .py_2()
+            .bg(theme::drawer())
+            .child(
+                div()
+                    .px_2()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(name),
+            )
+            .child(
+                div()
+                    .flex()
+                    .child(action("Enter Recovery", "icons/recovery.svg"))
+                    .child(action("Exit Recovery", "icons/exit.svg"))
+                    .child(action("Reboot", "icons/reboot.svg")),
+            )
+    }
+
+    // -- main view ---------------------------------------------------------
+
+    fn main_view(&self) -> impl IntoElement {
+        let tool = self.tool;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(48.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .child(icon(tool.icon(), px(20.), theme::text_muted()))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tool.label()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .p_6()
+                    .text_center()
+                    .child(icon(tool.icon(), px(40.), theme::text_muted()))
+                    .child(div().max_w(px(420.)).child(tool.placeholder()))
+                    .child(div().text_color(theme::text_muted()).child("Not built yet")),
+            )
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let corner = corner_radius(window);
+        self.drawer.update(cx, |drawer, _| drawer.corner = corner);
+        let content = div()
+            .id("shell")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &ToggleLog, _, cx| {
+                this.drawer.update(cx, |drawer, cx| drawer.toggle(cx))
+            }))
+            .on_action(cx.listener(|this, action: &ShowTool, _, cx| {
+                if let Some(tool) = Tool::all().nth(action.0) {
+                    this.show(tool, cx);
+                }
+            }))
+            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::canvas())
+            .rounded(corner)
+            .font_family(self.fonts.ui.clone())
+            .text_size(px(14.))
+            .text_color(theme::text())
+            .child(self.titlebar(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.device_rail(corner, cx))
+                    .child(self.sidebar(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(self.main_view())
+                            .child(self.drawer.clone()),
+                    ),
+            );
+        window_frame(content, window)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    async fn keyboard_shortcuts(cx: &mut TestAppContext) {
+        cx.update(bind_keys);
+        let window = cx
+            .update(|cx| {
+                cx.open_window(Default::default(), |window, cx| {
+                    let devices = cx.new(|_| Devices::demo());
+                    let log = cx.new(|_| Log::default());
+                    cx.new(|cx| Shell::new(devices, log, true, window, cx))
+                })
+            })
+            .await
+            .unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let shell = window.root(&mut cx).unwrap();
+
+        cx.simulate_keystrokes("ctrl-4");
+        shell.read_with(&cx, |shell, _| assert_eq!(shell.tool, Tool::Restore));
+
+        let open =
+            |cx: &VisualTestContext| shell.read_with(cx, |shell, cx| shell.drawer.read(cx).open);
+        assert!(!open(&cx));
+        cx.simulate_keystrokes("ctrl-`");
+        assert!(open(&cx));
+        cx.simulate_keystrokes("ctrl-`");
+        assert!(!open(&cx));
+    }
+}
