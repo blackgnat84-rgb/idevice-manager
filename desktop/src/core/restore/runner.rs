@@ -8,7 +8,8 @@ use std::time::SystemTime;
 use tokio::sync::watch;
 
 use super::compatibility::{Backend, Generation, Method};
-use super::files::{Blob, Ipsw};
+use super::files::Ipsw;
+use super::vault::SavedBlob;
 use super::version;
 use crate::core::device::{Device, Mode};
 use crate::core::process::Tools;
@@ -96,7 +97,7 @@ pub struct Request<'a> {
     pub attached: usize,
     pub ipsw: &'a Path,
     pub info: &'a Ipsw,
-    pub blob: Option<(&'a Path, &'a Blob)>,
+    pub blob: Option<(&'a Path, &'a SavedBlob)>,
     pub erase: bool,
     pub generation: Option<Generation>,
 }
@@ -136,7 +137,7 @@ pub fn prepare(request: &Request) -> Result<Vec<Stage>, String> {
     }
     let blob = match request.blob {
         Some((path, blob)) if method.needs_blob => {
-            if blob.ecid.is_some_and(|owner| owner != ecid) {
+            if blob.ecid != ecid {
                 return Err("This SHSH blob belongs to another device".into());
             }
             let generator = blob
@@ -575,7 +576,7 @@ impl Progress {
 mod tests {
     use super::super::compatibility::RestoreAdvisor;
     use super::super::files::{
-        read_blob, read_ipsw,
+        read_ipsw,
         tests::{write_blob, write_ipsw},
     };
     use super::*;
@@ -634,7 +635,7 @@ mod tests {
         method.backend = backend;
         method.tethered = tethered;
         method.needs_blob = backend != Backend::Idevicerestore && !tethered;
-        let blob = read_blob(&s.blob).unwrap();
+        let blob = super::super::describe(&s.blob).unwrap();
         prepare(&Request {
             method: &method,
             device: &s.device,

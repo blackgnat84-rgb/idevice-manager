@@ -71,6 +71,19 @@ fn is_build(word: &str) -> bool {
     }
 }
 
+/// Copy a blob into the vault, under its device's ECID.
+pub fn import(vault: &Path, file: &Path) -> Result<SavedBlob, String> {
+    let blob = describe(file)?;
+    let dir = vault.join(format!("{:X}", blob.ecid));
+    let target = dir.join(file.file_name().ok_or("The file has no name")?);
+    if target.exists() {
+        return Err(format!("{} is already in the vault", target.display()));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    std::fs::copy(file, &target).map_err(|e| format!("Cannot copy the blob: {e}"))?;
+    Ok(SavedBlob { path: target, ..blob })
+}
+
 /// Every readable blob in the vault, newest version first.
 pub fn list(vault: &Path) -> Vec<SavedBlob> {
     let mut blobs: Vec<SavedBlob> = std::fs::read_dir(vault)
@@ -117,6 +130,19 @@ mod tests {
         assert_eq!((saved.version.as_deref(), saved.build.as_deref()), (Some("12.4"), Some("16G77")));
         let versions: Vec<_> = list(vault).into_iter().map(|b| b.version.unwrap()).collect();
         assert_eq!(versions, ["14.0", "12.4"]);
+    }
+
+    #[test]
+    fn import_copies_into_the_ecid_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("x-iPhone9,1-14.0-18A373.shsh2");
+        write_blob(&src, 0x1A2B3C4D5E6F, "0x1");
+        let vault = dir.path().join("vault");
+        let saved = import(&vault, &src).unwrap();
+        assert!(saved.path.starts_with(vault.join("1A2B3C4D5E6F")));
+        assert_eq!(saved.build.as_deref(), Some("18A373"));
+        assert!(import(&vault, &src).unwrap_err().contains("already"));
+        assert_eq!(list(&vault).len(), 1);
     }
 
     #[test]

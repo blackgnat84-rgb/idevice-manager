@@ -207,9 +207,7 @@ impl FirmwareView {
         if self.download.is_some() {
             return;
         }
-        let dir = std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join("Downloads"))
-            .unwrap_or_default();
+        let dir = crate::settings::download_dir();
         let (events, mut receiver) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel::<()>();
         let tools = Tools::from_env();
@@ -450,7 +448,7 @@ impl FirmwareView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(format!("{} → ~/Downloads", download.name)),
+                                    .child(format!("{} → {}", download.name, crate::settings::download_dir().display())),
                             )
                             .child(
                                 button("stop-download", "Stop download")

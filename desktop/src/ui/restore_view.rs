@@ -11,9 +11,10 @@ use super::controls::{button, device_icon, dot, icon, text_button, tooltip};
 use crate::core::device::Device;
 use crate::core::process::Tools;
 use crate::core::restore::{
-    Advice, Blob, Chip, Ipsw, Method, Request, RestoreAdvisor, newest_ipsw, prepare, read_blob,
+    Advice, Chip, Ipsw, Method, Request, RestoreAdvisor, SavedBlob, describe, newest_ipsw, prepare,
     read_ipsw,
 };
+use crate::settings;
 use crate::state::{Devices, Vault};
 use crate::theme::{self, Fonts};
 
@@ -23,7 +24,7 @@ pub struct RestoreView {
     fonts: Fonts,
     tools: Tools,
     ipsw: Option<(PathBuf, Result<Ipsw, String>)>,
-    blob: Option<(PathBuf, Result<Blob, String>)>,
+    blob: Option<(PathBuf, Result<SavedBlob, String>)>,
     /// The chosen method, or `None` for the recommended one.
     method: Option<usize>,
     erase: bool,
@@ -65,9 +66,36 @@ impl RestoreView {
 
     /// Use this SHSH blob, for example one from the vault.
     pub fn set_blob(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let info = read_blob(&path);
+        let info = describe(&path);
         self.blob = Some((path, info));
         self.reset(cx);
+    }
+
+    /// Pick a .shsh/.shsh2 file and copy it into the vault, then select it.
+    fn import_blob(&mut self, cx: &mut Context<Self>) {
+        let dialog = cx.background_spawn(async {
+            rfd::FileDialog::new()
+                .add_filter("SHSH blobs", &["shsh2", "shsh", "plist"])
+                .pick_file()
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(path) = dialog.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let imported = this
+                    .vault
+                    .update(cx, |vault, cx| {
+                        let result = vault.import(&path);
+                        cx.notify();
+                        result
+                    });
+                match imported {
+                    Ok(saved) => this.blob = Some((saved.path.clone(), Ok(saved))),
+                    Err(error) => this.blob = Some((path, Err(error))),
+                }
+                this.reset(cx);
+            });
+        })
+        .detach();
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
@@ -76,36 +104,24 @@ impl RestoreView {
         cx.notify();
     }
 
-    fn pick(&mut self, blob: bool, cx: &mut Context<Self>) {
-        let (name, extensions): (&str, &[&str]) = if blob {
-            ("SHSH blobs", &["shsh2", "shsh", "plist"])
-        } else {
-            ("Firmware", &["ipsw"])
-        };
+    fn pick_ipsw(&mut self, cx: &mut Context<Self>) {
         // The dialog blocks, so it runs off the window's thread.
-        let dialog = cx.background_spawn(async move {
+        let dialog = cx.background_spawn(async {
             rfd::FileDialog::new()
-                .add_filter(name, extensions)
+                .add_filter("Firmware", &["ipsw"])
                 .pick_file()
         });
         cx.spawn(async move |this, cx| {
-            let Some(path) = dialog.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                if blob {
-                    let info = read_blob(&path);
-                    this.blob = Some((path, info));
-                    this.reset(cx);
-                } else {
-                    this.set_ipsw(path, cx);
-                }
-            });
+            if let Some(path) = dialog.await {
+                let _ = this.update(cx, |this, cx| this.set_ipsw(path, cx));
+            }
         })
         .detach();
     }
 
     fn newest_download(&mut self, cx: &mut Context<Self>) {
-        let downloads = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"));
-        match downloads.as_deref().and_then(newest_ipsw) {
+        let downloads = settings::download_dir();
+        match newest_ipsw(&downloads) {
             Some(path) => self.set_ipsw(path, cx),
             None => {
                 self.problem = Some("No .ipsw file in your Downloads folder".into());
@@ -163,7 +179,7 @@ impl RestoreView {
         let (path, info) = self.ipsw.as_ref().ok_or("Choose an IPSW file")?;
         let info = info.as_ref().map_err(Clone::clone)?;
         let blob = match &self.blob {
-            Some((path, Ok(blob))) => Some((path.as_path(), blob)),
+            Some((path, Ok(saved))) => Some((path.as_path(), saved)),
             Some((_, Err(error))) if method.needs_blob => return Err(error.clone()),
             _ => None,
         };
@@ -252,12 +268,13 @@ impl RestoreView {
                 theme::text_muted(),
                 "No SHSH blob (only some methods need one)".into(),
             ),
-            Some((path, Ok(blob))) => (
+            Some((path, Ok(saved))) => (
                 theme::text(),
                 format!(
-                    "{} • generator {}",
+                    "{} • ECID 0x{:X}{}",
                     file_name(path),
-                    blob.generator.as_deref().unwrap_or("missing")
+                    saved.ecid,
+                    saved.build.as_deref().map(|b| format!(" • {b}")).unwrap_or_default()
                 ),
             ),
             Some((_, Err(error))) => (theme::red(), error.clone()),
@@ -305,7 +322,7 @@ impl RestoreView {
                         "Choose…",
                         enabled,
                         theme::raised(),
-                        act(|this, cx| this.pick(false, cx)),
+                        act(Self::pick_ipsw),
                     ),
                     text_button(
                         "newest-ipsw",
@@ -322,10 +339,10 @@ impl RestoreView {
                 vec![
                     text_button(
                         "pick-blob",
-                        "Choose…",
+                        "Import…",
                         enabled,
                         theme::raised(),
-                        act(|this, cx| this.pick(true, cx)),
+                        act(Self::import_blob),
                     ),
                     text_button(
                         "clear-blob",

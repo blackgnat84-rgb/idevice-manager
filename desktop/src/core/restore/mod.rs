@@ -8,10 +8,10 @@ mod runner;
 mod vault;
 
 pub use compatibility::{Advice, Backend, Chip, Generation, Method, RestoreAdvisor};
-pub use files::{Blob, Ipsw, newest_ipsw, read_blob, read_ipsw};
+pub use files::{Ipsw, newest_ipsw, read_ipsw};
 pub use ramdisk::{Exploit, RamdiskFiles, boot_stage, can_pwn};
 pub use runner::{Job, Report, Request, Stage, prepare};
-pub use vault::{SavedBlob, list, vault_dir};
+pub use vault::{SavedBlob, describe, import, list, vault_dir};
 
 /// "10.3.3" as [10, 3, 3], for comparing versions.
 pub fn version(text: &str) -> Vec<u32> {
