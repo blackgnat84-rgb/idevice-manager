@@ -99,6 +99,10 @@ def test_parse_device():
     assert (old.identifier, old.signed, old.sha1) == ("iPad7,3", False, None)
 
 
+def test_device_without_firmwares():
+    assert parse_device({"identifier": "AudioAccessory1,1", "name": "HomePod"}).firmwares == ()
+
+
 @pytest.mark.parametrize("bad", [None, [], {}, {"identifier": "x", "firmwares": [{}]}])
 def test_malformed_payload(bad):
     with pytest.raises(IpswApiError):

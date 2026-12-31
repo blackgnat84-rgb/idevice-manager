@@ -70,7 +70,8 @@ def parse_device(payload: object) -> DeviceFirmwares:
                 sha1=(item.get("sha1sum") or "").lower() or None,
                 release_date=item.get("releasedate"),
             )
-            for item in payload["firmwares"]  # type: ignore[index]
+            # Omitted for devices that have no IPSW, such as AudioAccessory1,1.
+            for item in payload.get("firmwares") or ()  # type: ignore[attr-defined]
         )
         return DeviceFirmwares(identifier, payload.get("name") or identifier, firmwares)  # type: ignore[attr-defined]
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
