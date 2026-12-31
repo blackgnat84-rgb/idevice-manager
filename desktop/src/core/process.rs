@@ -108,6 +108,16 @@ pub const KNOWN_TOOLS: &[(&str, &str, &str)] = &[
         "turdus merula restores (A9, A10)",
         "https://sep.lol",
     ),
+    (
+        "img4tool",
+        "Reads and builds IMG4 files",
+        "https://github.com/tihmstar/img4tool",
+    ),
+    (
+        "pzb",
+        "Fetches single files from an IPSW",
+        "https://github.com/tihmstar/partialZipBrowser",
+    ),
 ];
 
 /// How to install a tool: an apt command or a download page.

@@ -71,22 +71,6 @@ fn is_build(word: &str) -> bool {
     }
 }
 
-/// Copy a blob into the vault, under its device's ECID.
-pub fn import(vault: &Path, file: &Path) -> Result<SavedBlob, String> {
-    let blob = describe(file)?;
-    let dir = vault.join(format!("{:X}", blob.ecid));
-    let target = dir.join(file.file_name().ok_or("The file has no name")?);
-    if target.exists() {
-        return Err(format!("{} is already in the vault", target.display()));
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    std::fs::copy(file, &target).map_err(|e| format!("Cannot copy the blob: {e}"))?;
-    Ok(SavedBlob {
-        path: target,
-        ..blob
-    })
-}
-
 /// Every readable blob in the vault, newest version first.
 pub fn list(vault: &Path) -> Vec<SavedBlob> {
     let mut blobs: Vec<SavedBlob> = std::fs::read_dir(vault)
@@ -114,30 +98,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn imports_and_lists_blobs_with_their_names_read() {
+    fn lists_blobs_newest_first_with_names_read() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir
-            .path()
-            .join("1A2B3C4D5E6F_iPhone9,1_d10ap_14.0-18A373_abcd.shsh2");
-        write_blob(&source, 0x1A2B3C4D5E6F, "0x1111111111111111");
-        let vault = dir.path().join("vault");
-        let saved = import(&vault, &source).unwrap();
-        assert!(saved.path.starts_with(vault.join("1A2B3C4D5E6F")));
-        assert_eq!(
-            (saved.version.as_deref(), saved.build.as_deref()),
-            (Some("14.0"), Some("18A373"))
+        let vault = dir.path();
+        let ecid = std::path::Path::new("1A2B3C4D5E6F");
+        std::fs::create_dir_all(vault.join(ecid)).unwrap();
+        write_blob(
+            &vault.join(ecid).join("1A2B3C4D5E6F_iPhone9,1_d10ap_14.0-18A373_abcd.shsh2"),
+            0x1A2B3C4D5E6F,
+            "0x1111111111111111",
         );
-        assert!(import(&vault, &source).unwrap_err().contains("already"));
-
-        let older = dir.path().join("x-iPhone9,1-12.4-16G77.shsh2");
-        write_blob(&older, 0x1A2B3C4D5E6F, "0x1");
-        import(&vault, &older).unwrap();
-        let versions: Vec<_> = list(&vault)
-            .into_iter()
-            .map(|b| b.version.unwrap())
-            .collect();
+        write_blob(
+            &vault.join(ecid).join("x-iPhone9,1-12.4-16G77.shsh2"),
+            0x1A2B3C4D5E6F,
+            "0x1",
+        );
+        let saved = describe(&vault.join(ecid).join("x-iPhone9,1-12.4-16G77.shsh2")).unwrap();
+        assert_eq!((saved.version.as_deref(), saved.build.as_deref()), (Some("12.4"), Some("16G77")));
+        let versions: Vec<_> = list(vault).into_iter().map(|b| b.version.unwrap()).collect();
         assert_eq!(versions, ["14.0", "12.4"]);
-        assert!(import(&vault, &dir.path().join("missing.shsh2")).is_err());
     }
 
     #[test]

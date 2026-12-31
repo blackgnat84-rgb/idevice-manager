@@ -2,6 +2,7 @@
 
 mod assets;
 mod core;
+mod settings;
 mod state;
 mod theme;
 mod tools;

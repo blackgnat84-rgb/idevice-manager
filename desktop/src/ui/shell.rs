@@ -5,14 +5,13 @@ use gpui::{
     MouseButton, Pixels, Render, Rgba, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
-use super::blobs_view::BlobsView;
 use super::controls::{button, device_color, dot, icon, text_button};
 use super::device_info::DeviceInfo;
 use super::firmware_view::FirmwareView;
 use super::log_drawer::LogDrawer;
 use super::ramdisk_view::RamdiskView;
+use super::settings_view::SettingsView;
 use super::restore_view::RestoreView;
-use super::tools_view::ToolsView;
 use super::window_frame::{corner_radius, window_frame};
 use crate::core::appledb::AppleDb;
 use crate::core::device::Action;
@@ -73,9 +72,8 @@ pub struct Shell {
     device_info: Entity<DeviceInfo>,
     restore: Entity<RestoreView>,
     firmware: Entity<FirmwareView>,
-    blobs: Entity<BlobsView>,
     ramdisk: Entity<RamdiskView>,
-    tools: Entity<ToolsView>,
+    settings: Entity<SettingsView>,
     drawer: Entity<LogDrawer>,
     confirm: Option<Confirm>,
     fonts: Fonts,
@@ -122,29 +120,9 @@ impl Shell {
         let vault = cx.new(|_| Vault::new(vault_dir()));
         let restore =
             cx.new(|cx| RestoreView::new(devices.clone(), vault.clone(), fonts.clone(), cx));
-        let blobs = {
-            let shell = cx.entity().downgrade();
-            let restore = restore.clone();
-            cx.new(|cx| {
-                BlobsView::new(
-                    devices.clone(),
-                    vault,
-                    fonts.clone(),
-                    cx,
-                    move |path, window, cx| {
-                        restore.update(cx, |restore, cx| restore.set_blob(path, cx));
-                        let _ = shell.update(cx, |shell, cx| {
-                            shell.show(Tool::Restore, cx);
-                            // The clicked button is gone; keep keyboard shortcuts working.
-                            window.focus(&shell.focus, cx);
-                        });
-                    },
-                )
-            })
-        };
         let ramdisk =
             cx.new(|cx| RamdiskView::new(devices.clone(), runtime.clone(), fonts.clone(), cx));
-        let tools = cx.new(|_| ToolsView::new(fonts.clone()));
+        let settings = cx.new(|_| SettingsView::new(fonts.clone()));
         let firmware = {
             let shell = cx.entity().downgrade();
             let restore = restore.clone();
@@ -179,9 +157,8 @@ impl Shell {
             device_info,
             restore,
             firmware,
-            blobs,
             ramdisk,
-            tools,
+            settings,
             confirm: None,
             drawer,
             fonts,
@@ -519,7 +496,8 @@ impl Shell {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut nav = div().flex().flex_col().gap_1();
-        for tool in NAV {
+        // Settings is pinned at the bottom, so it is drawn after the spacer.
+        for tool in NAV.iter().filter(|t| **t != Tool::Settings) {
             nav = nav.child(self.nav_item(*tool, cx));
         }
         div()
@@ -534,6 +512,7 @@ impl Shell {
             .child(self.brand())
             .child(nav)
             .child(div().flex_1())
+            .child(self.nav_item(Tool::Settings, cx))
             .child(self.usb_card(cx))
     }
 
@@ -722,8 +701,7 @@ impl Shell {
             Tool::Restore => self.restore.clone().into_any_element(),
             Tool::Firmware => self.firmware.clone().into_any_element(),
             Tool::Ramdisk => self.ramdisk.clone().into_any_element(),
-            Tool::Blobs => self.blobs.clone().into_any_element(),
-            Tool::Dependencies => self.tools.clone().into_any_element(),
+            Tool::Settings => self.settings.clone().into_any_element(),
         };
         div()
             .flex_1()

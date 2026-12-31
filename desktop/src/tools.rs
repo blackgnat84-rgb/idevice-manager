@@ -6,18 +6,17 @@ pub enum Tool {
     Firmware,
     Restore,
     Ramdisk,
-    Blobs,
-    Dependencies,
+    Settings,
 }
 
 /// The nav rows, in order, which is also the order of the Ctrl+number shortcuts.
+/// Settings is drawn pinned at the bottom, but keeps its place in this order.
 pub const NAV: &[Tool] = &[
     Tool::Device,
     Tool::Firmware,
     Tool::Restore,
     Tool::Ramdisk,
-    Tool::Blobs,
-    Tool::Dependencies,
+    Tool::Settings,
 ];
 
 impl Tool {
@@ -31,8 +30,7 @@ impl Tool {
             Tool::Firmware => "Firmware Catalog",
             Tool::Restore => "Restore Manager",
             Tool::Ramdisk => "Ramdisk Loader",
-            Tool::Blobs => "SHSH Tickets",
-            Tool::Dependencies => "Dependencies",
+            Tool::Settings => "Settings",
         }
     }
 
@@ -43,8 +41,7 @@ impl Tool {
             Tool::Firmware => "Signed and unsigned firmware from AppleDB, downloaded with aria2c",
             Tool::Restore => "Restore or downgrade with the method that fits the device",
             Tool::Ramdisk => "Prepare pwned DFU or kDFU and boot an SSH ramdisk",
-            Tool::Blobs => "Saved SHSH blobs and the devices they belong to",
-            Tool::Dependencies => "The command-line tools the app uses, and how to install them",
+            Tool::Settings => "Dependencies, download and cache folders",
         }
     }
 
@@ -54,8 +51,7 @@ impl Tool {
             Tool::Firmware => "icons/download.svg",
             Tool::Restore => "icons/flash.svg",
             Tool::Ramdisk => "icons/terminal.svg",
-            Tool::Blobs => "icons/key.svg",
-            Tool::Dependencies => "icons/pulse.svg",
+            Tool::Settings => "icons/preferences-system-symbolic.svg",
         }
     }
 }

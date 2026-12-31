@@ -344,24 +344,14 @@ fn restoring_stage(restoring: &mut Option<Restoring>, text: &str) {
 
 /// The saved SHSH blobs, shared by the Blobs and Restore views.
 pub struct Vault {
-    dir: std::path::PathBuf,
     pub blobs: Vec<SavedBlob>,
 }
 
 impl Vault {
     pub fn new(dir: std::path::PathBuf) -> Self {
-        let blobs = crate::core::restore::list(&dir);
-        Self { dir, blobs }
-    }
-
-    pub fn dir(&self) -> &std::path::Path {
-        &self.dir
-    }
-
-    pub fn import(&mut self, file: &std::path::Path) -> Result<SavedBlob, String> {
-        let saved = crate::core::restore::import(&self.dir, file)?;
-        self.blobs = crate::core::restore::list(&self.dir);
-        Ok(saved)
+        Self {
+            blobs: crate::core::restore::list(&dir),
+        }
     }
 
     pub fn for_device(&self, ecid: Option<u64>) -> impl Iterator<Item = &SavedBlob> {
