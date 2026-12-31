@@ -47,9 +47,7 @@ impl Tool {
     /// What the placeholder view says until the tool is built.
     pub fn placeholder(self) -> &'static str {
         match self {
-            Tool::DeviceInfo => {
-                "Model, iOS version, identifiers and battery of the selected device."
-            }
+            Tool::DeviceInfo => "",
             Tool::Diagnostics => "Diagnostic details and logs from the selected device.",
             Tool::Downloader => {
                 "Signed and unsigned firmware for any model, with verified downloads."

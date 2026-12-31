@@ -5,6 +5,7 @@ use gpui::{
     Stateful, Svg, Window, div, prelude::*, px, svg,
 };
 
+use crate::core::device::{Access, Device, Mode};
 use crate::theme;
 
 pub fn icon(path: &'static str, size: Pixels, color: Rgba) -> Svg {
@@ -31,6 +32,47 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
 
 pub fn dot(color: Rgba) -> Div {
     div().size(px(8.)).flex_none().rounded_full().bg(color)
+}
+
+pub fn device_color(device: &Device) -> Rgba {
+    match device.mode {
+        _ if device.pwned.is_some() => theme::purple(),
+        Mode::Normal if device.access != Access::Ready => theme::text_muted(),
+        Mode::Normal => theme::green(),
+        Mode::Recovery => theme::amber(),
+        Mode::Dfu | Mode::Wtf => theme::blue(),
+    }
+}
+
+pub fn device_icon(device: &Device) -> &'static str {
+    match &device.product_type {
+        Some(product) if product.starts_with("iPad") => "icons/tablet.svg",
+        _ => "icons/phone.svg",
+    }
+}
+
+/// A button with text. When disabled it cannot be focused or clicked.
+pub fn text_button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    background: Rgba,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(id, label)
+        .h(px(30.))
+        .px_3()
+        .rounded_md()
+        .bg(background)
+        .text_size(px(13.))
+        .when(enabled, |d| {
+            d.hover(|s| s.opacity(0.85))
+                .on_click(move |_, window, cx| on_click(window, cx))
+        })
+        .when(!enabled, |d| {
+            d.opacity(0.4).cursor_default().tab_stop(false)
+        })
+        .child(label)
 }
 
 struct Tooltip(SharedString);

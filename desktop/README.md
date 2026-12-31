@@ -1,8 +1,8 @@
 # iDevice Manager (Rust)
 
 A native rewrite of the Python app in the parent directory, built with
-[GPUI](https://gpui.rs). The window and navigation work; the tools are placeholders.
-Use the Python app until they are ported.
+[GPUI](https://gpui.rs). It detects devices and can restart them or change their mode; the other
+tools are placeholders. Use the Python app until they are ported.
 
 ## Build and run
 
@@ -10,6 +10,13 @@ On Debian or Ubuntu, with the latest stable Rust from [rustup](https://rustup.rs
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb1-dev libfontconfig-dev libssl-dev mesa-vulkan-drivers
+```
+
+It runs these command-line tools, looking in the directory named by `IDM_TOOLS_DIR` first and
+then in `PATH`:
+
+```bash
+sudo apt install libimobiledevice-utils irecovery usbmuxd
 ```
 
 ```bash
@@ -31,14 +38,23 @@ support, the system titlebar appears above the app's own.
 | --- | --- |
 | Ctrl+1 to Ctrl+6 | Open a tool, in sidebar order |
 | Ctrl+` | Show or hide the log |
+| Esc | Cancel a confirmation |
 | Tab, Shift+Tab | Move between controls |
 | Ctrl+Q | Quit |
 
 ## Layout
 
-    src/state.rs    devices and log, shared by the views
-    src/tools.rs    the tools in the sidebar
-    src/theme.rs    colours, sizes and fonts
-    src/ui/         views; they read state and never run tools themselves
+    src/core/process.rs    finds and runs the command-line tools
+    src/core/device/       device model, parsers, USB poller and device commands
+    src/state.rs           devices and log, shared by the views
+    src/tools.rs           the tools in the sidebar
+    src/theme.rs           colours, sizes and fonts
+    src/ui/                views; they read state and never run tools themselves
 
-Command-line tools and network code will go in `src/core/`, without depending on GPUI views.
+`src/core/` does not depend on GPUI. It runs on its own Tokio threads and reports through a
+channel, so it cannot block the window. One task does both the polling and the device commands,
+so a command never competes with a query for the device. New code that talks to a device should
+go through that task too.
+
+On Linux, devices in recovery and DFU mode are read from sysfs, which does not open the device
+and sees all of them. Elsewhere `irecovery -q` reports only one.

@@ -1,4 +1,4 @@
-"""Regenerate devices/models.json from the ipsw.me device list."""
+"""Regenerate the bundled models.json files from the ipsw.me device list."""
 
 from __future__ import annotations
 
@@ -7,7 +7,11 @@ import re
 import urllib.request
 from pathlib import Path
 
-TARGET = Path(__file__).parents[1] / "src/idevice_manager/devices/models.json"
+_ROOT = Path(__file__).parents[1]
+TARGETS = [
+    _ROOT / "src/idevice_manager/devices/models.json",
+    _ROOT / "desktop/assets/models.json",
+]
 
 
 def _board_name(name: str) -> str:
@@ -31,7 +35,8 @@ def main() -> None:
     text = json.dumps(data, indent=1, ensure_ascii=False)
     # One board per line, to keep diffs readable.
     text = re.sub(r'\[\s+(".*?"),\s+(".*?")\s+\]', r"[\1, \2]", text)
-    TARGET.write_text(text + "\n", encoding="utf-8")
+    for target in TARGETS:
+        target.write_text(text + "\n", encoding="utf-8")
     print(f"{len(names)} devices, {len(boards)} boards")
 
 

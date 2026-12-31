@@ -6,14 +6,16 @@ use gpui::{
     white,
 };
 
-use super::controls::{button, dot, icon, tooltip};
+use super::controls::{button, device_color, device_icon, dot, icon, text_button, tooltip};
+use super::device_info::DeviceInfo;
 use super::log_drawer::LogDrawer;
 use super::window_frame::{corner_radius, window_frame};
-use crate::state::{Devices, Log, Mode};
+use crate::core::device::Action;
+use crate::state::{Devices, Log};
 use crate::theme::{self, Fonts};
 use crate::tools::{SECTIONS, Tool};
 
-actions!(shell, [Quit, ToggleLog, FocusNext, FocusPrevious]);
+actions!(shell, [Quit, Cancel, ToggleLog, FocusNext, FocusPrevious]);
 
 /// Show the tool at this position in the sidebar.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -24,6 +26,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-`", ToggleLog, None),
+        KeyBinding::new("escape", Cancel, None),
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
     ]);
@@ -36,9 +39,19 @@ pub fn bind_keys(cx: &mut App) {
     );
 }
 
+/// A command waiting for the user to confirm it.
+struct Confirm {
+    action: Action,
+    device_key: String,
+    device_name: String,
+    focus: FocusHandle,
+}
+
 pub struct Shell {
     devices: Entity<Devices>,
+    device_info: Entity<DeviceInfo>,
     drawer: Entity<LogDrawer>,
+    confirm: Option<Confirm>,
     fonts: Fonts,
     tool: Tool,
     demo: bool,
@@ -65,8 +78,21 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        let shell = cx.entity().downgrade();
+        let device_info = cx.new(|cx| {
+            DeviceInfo::new(
+                devices.clone(),
+                fonts.clone(),
+                cx,
+                move |action, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.request(action, window, cx));
+                },
+            )
+        });
         Self {
             devices,
+            device_info,
+            confirm: None,
             drawer: cx.new(|cx| LogDrawer::new(log, fonts.clone(), cx)),
             fonts,
             tool: Tool::DeviceInfo,
@@ -79,6 +105,115 @@ impl Shell {
     fn show(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.tool = tool;
         cx.notify();
+    }
+
+    // -- device commands ---------------------------------------------------
+
+    /// Run a command on the selected device, after a confirmation if it interrupts its user.
+    fn request(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(device) = self.devices.read(cx).selected() else {
+            return;
+        };
+        let key = device.key.clone();
+        let device_name = device.display_name().to_string();
+        if action == Action::ExitRecovery {
+            self.run(action, &key, cx);
+            return;
+        }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        self.confirm = Some(Confirm {
+            action,
+            device_key: key,
+            device_name,
+            focus,
+        });
+        cx.notify();
+    }
+
+    fn run(&mut self, action: Action, key: &str, cx: &mut Context<Self>) {
+        self.tool = Tool::DeviceInfo; // shows the result
+        self.devices.update(cx, |devices, cx| {
+            devices.run(action, key);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn answer(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(confirm) = self.confirm.take() {
+            window.focus(&self.focus, cx);
+            if confirmed {
+                self.run(confirm.action, &confirm.device_key, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn confirm_dialog(&self, confirm: &Confirm, cx: &mut Context<Self>) -> impl IntoElement {
+        let effect = match confirm.action {
+            Action::EnterRecovery => {
+                "It restarts to a screen showing a cable or computer. No data is erased. \
+                 Use Exit Recovery to go back."
+            }
+            Action::ShutDown => "It turns off. It may start again by itself while plugged in.",
+            _ => "It restarts. Anything unsaved on it is lost.",
+        };
+        let answer = |confirmed| {
+            let shell = cx.entity().downgrade();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = shell.update(cx, |shell, cx| shell.answer(confirmed, window, cx));
+            }
+        };
+        let label = confirm.action.label();
+        div()
+            .id("confirm")
+            .occlude()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x00000099))
+            .child(
+                div()
+                    .track_focus(&confirm.focus)
+                    .w(px(400.))
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .rounded_lg()
+                    .bg(theme::sidebar())
+                    .border_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{label}: {}?", confirm.device_name)),
+                    )
+                    .child(div().text_color(theme::text_muted()).child(effect))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(text_button(
+                                "confirm-cancel",
+                                "Cancel",
+                                true,
+                                theme::raised(),
+                                answer(false),
+                            ))
+                            .child(text_button(
+                                "confirm-run",
+                                label,
+                                true,
+                                theme::accent(),
+                                answer(true),
+                            )),
+                    ),
+            )
     }
 
     // -- titlebar ----------------------------------------------------------
@@ -158,8 +293,12 @@ impl Shell {
             Some(device) => {
                 let demo = if self.demo { "Demo • " } else { "" };
                 (
-                    device.mode.color(),
-                    format!("{demo}{} • {}", device.product_type, device.mode.label()),
+                    device_color(device),
+                    format!(
+                        "{demo}{} • {}",
+                        device.product_type.as_deref().unwrap_or("Unknown model"),
+                        device.mode_label()
+                    ),
                 )
             }
             None => (theme::text_muted(), "No device connected".to_string()),
@@ -243,13 +382,8 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(ix, device)| {
-                let path = if device.product_type.starts_with("iPad") {
-                    "icons/tablet.svg"
-                } else {
-                    "icons/phone.svg"
-                };
-                let text = format!("{}, {}", device.name, device.mode.label());
-                (ix, path, text, device.mode)
+                let text = format!("{}, {}", device.display_name(), device.mode_label());
+                (ix, device_icon(device), text, device_color(device))
             })
             .collect();
 
@@ -265,8 +399,8 @@ impl Shell {
             .bg(theme::rail())
             .rounded_bl(corner)
             .overflow_y_scroll()
-            .children(entries.into_iter().map(|(ix, path, text, mode)| {
-                self.rail_device(ix, path, text, mode, ix == selected, cx)
+            .children(entries.into_iter().map(|(ix, path, text, color)| {
+                self.rail_device(ix, path, text, color, ix == selected, cx)
             }))
             .child(
                 button("offline-lookup", "Browse firmware without a device")
@@ -285,7 +419,7 @@ impl Shell {
         ix: usize,
         path: &'static str,
         text: String,
-        mode: Mode,
+        color: Rgba,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -336,7 +470,7 @@ impl Shell {
                             .rounded_full()
                             .border_2()
                             .border_color(theme::rail())
-                            .bg(mode.color()),
+                            .bg(color),
                     ),
             )
     }
@@ -403,21 +537,34 @@ impl Shell {
             .child(tool.label())
     }
 
-    fn quick_actions(&self, cx: &App) -> impl IntoElement {
-        let name = match self.devices.read(cx).selected() {
-            Some(device) => device.name.clone(),
-            None => "No device".into(),
-        };
-        // Not clickable until the device commands exist.
-        let action = |label: &'static str, path| {
-            div()
+    fn quick_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let devices = self.devices.read(cx);
+        let selected = devices.selected();
+        let name = selected
+            .map_or("No device", |d| d.display_name())
+            .to_string();
+        let enabled = |action| selected.is_some_and(|device| devices.can_run(action, device));
+        let actions = [
+            (Action::EnterRecovery, "icons/recovery.svg"),
+            (Action::ExitRecovery, "icons/exit.svg"),
+            (Action::Reboot, "icons/reboot.svg"),
+        ]
+        .map(|(action, path)| (action, path, enabled(action)));
+        let buttons = actions.map(|(action, path, enabled)| {
+            button(action.label(), action.label())
                 .flex_1()
-                .flex()
                 .flex_col()
-                .items_center()
                 .gap_1()
                 .py(px(6.))
-                .opacity(0.5)
+                .rounded_md()
+                .when(enabled, |d| {
+                    d.hover(|s| s.bg(theme::hover())).on_click(
+                        cx.listener(move |this, _, window, cx| this.request(action, window, cx)),
+                    )
+                })
+                .when(!enabled, |d| {
+                    d.opacity(0.4).cursor_default().tab_stop(false)
+                })
                 .child(icon(path, px(16.), theme::text()))
                 .child(
                     div()
@@ -425,9 +572,9 @@ impl Shell {
                         .text_center()
                         .text_size(px(11.))
                         .line_height(px(13.))
-                        .child(label),
+                        .child(action.label()),
                 )
-        };
+        });
         div()
             .flex_none()
             .px_2()
@@ -441,13 +588,7 @@ impl Shell {
                     .truncate()
                     .child(name),
             )
-            .child(
-                div()
-                    .flex()
-                    .child(action("Enter Recovery", "icons/recovery.svg"))
-                    .child(action("Exit Recovery", "icons/exit.svg"))
-                    .child(action("Reboot", "icons/reboot.svg")),
-            )
+            .child(div().flex().children(buttons))
     }
 
     // -- main view ---------------------------------------------------------
@@ -477,8 +618,9 @@ impl Shell {
                             .child(tool.label()),
                     ),
             )
-            .child(
-                div()
+            .child(match tool {
+                Tool::DeviceInfo => self.device_info.clone().into_any_element(),
+                _ => div()
                     .flex_1()
                     .flex()
                     .flex_col()
@@ -489,8 +631,9 @@ impl Shell {
                     .text_center()
                     .child(icon(tool.icon(), px(40.), theme::text_muted()))
                     .child(div().max_w(px(420.)).child(tool.placeholder()))
-                    .child(div().text_color(theme::text_muted()).child("Not built yet")),
-            )
+                    .child(div().text_color(theme::text_muted()).child("Not built yet"))
+                    .into_any_element(),
+            })
     }
 }
 
@@ -509,6 +652,7 @@ impl Render for Shell {
                     this.show(tool, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.answer(false, window, cx)))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
@@ -537,7 +681,10 @@ impl Render for Shell {
                             .child(self.main_view())
                             .child(self.drawer.clone()),
                     ),
-            );
+            )
+            .when_some(self.confirm.as_ref(), |d, confirm| {
+                d.child(self.confirm_dialog(confirm, cx))
+            });
         window_frame(content, window)
     }
 }
@@ -547,8 +694,7 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
 
-    #[gpui::test]
-    async fn keyboard_shortcuts(cx: &mut TestAppContext) {
+    async fn open_demo(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
         cx.update(bind_keys);
         let window = cx
             .update(|cx| {
@@ -562,7 +708,35 @@ mod tests {
             .unwrap();
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         let shell = window.root(&mut cx).unwrap();
+        (shell, cx)
+    }
 
+    #[gpui::test]
+    async fn commands_wait_for_confirmation(cx: &mut TestAppContext) {
+        let (shell, mut cx) = open_demo(cx).await;
+        let request = |cx: &mut VisualTestContext| {
+            shell.update_in(cx, |shell, window, cx| {
+                shell.request(Action::Reboot, window, cx);
+                assert!(shell.confirm.is_some());
+            })
+        };
+        let sent = |cx: &VisualTestContext| {
+            shell.read_with(cx, |shell, cx| {
+                assert!(shell.confirm.is_none());
+                shell.devices.read(cx).outcome().is_some()
+            })
+        };
+        request(&mut cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!sent(&cx));
+        request(&mut cx);
+        shell.update_in(&mut cx, |shell, window, cx| shell.answer(true, window, cx));
+        assert!(sent(&cx));
+    }
+
+    #[gpui::test]
+    async fn keyboard_shortcuts(cx: &mut TestAppContext) {
+        let (shell, mut cx) = open_demo(cx).await;
         cx.simulate_keystrokes("ctrl-4");
         shell.read_with(&cx, |shell, _| assert_eq!(shell.tool, Tool::Restore));
 

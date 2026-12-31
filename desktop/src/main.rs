@@ -1,6 +1,7 @@
 //! Desktop utility for managing iOS devices.
 
 mod assets;
+mod core;
 mod state;
 mod theme;
 mod tools;
@@ -10,7 +11,10 @@ use gpui::{
     App, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowOptions, prelude::*, px, size,
 };
+use tokio::runtime::Handle;
 
+use core::device::Poller;
+use core::process::Tools;
 use state::{Devices, Log};
 use ui::Shell;
 
@@ -25,12 +29,21 @@ fn main() {
             }
         }
     }
+    // Runs the command-line tools. Dropping it, after the last window has closed, kills
+    // any that are still running.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("could not start the async runtime");
+    let handle = runtime.handle().clone();
     gpui_platform::application()
         .with_assets(assets::Assets)
-        .run(move |cx| open_main_window(demo, cx));
+        .run(move |cx| open_main_window((!demo).then_some(handle), cx));
 }
 
-fn open_main_window(demo: bool, cx: &mut App) {
+/// Without a runtime, show made-up devices.
+fn open_main_window(runtime: Option<Handle>, cx: &mut App) {
     ui::bind_keys(cx);
     // This is a one-window app on every platform, including macOS.
     cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);
@@ -54,13 +67,7 @@ fn open_main_window(demo: bool, cx: &mut App) {
         ..Default::default()
     };
     let window = cx.open_window(options, move |window, cx| {
-        let devices = cx.new(|_| {
-            if demo {
-                Devices::demo()
-            } else {
-                Devices::default()
-            }
-        });
+        let demo = runtime.is_none();
         let log = cx.new(|_| {
             let mut log = Log::default();
             if demo {
@@ -69,6 +76,13 @@ fn open_main_window(demo: bool, cx: &mut App) {
                 }
             }
             log
+        });
+        let devices = cx.new(|cx| match runtime {
+            Some(runtime) => {
+                let (poller, events) = Poller::start(&runtime, Tools::from_env());
+                Devices::live(poller, events, log.clone(), cx)
+            }
+            None => Devices::demo(),
         });
         cx.new(|cx| Shell::new(devices, log, demo, window, cx))
     });

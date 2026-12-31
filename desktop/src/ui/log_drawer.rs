@@ -108,7 +108,7 @@ impl LogDrawer {
                             .whitespace_nowrap()
                             .child(
                                 div()
-                                    .w(px(110.))
+                                    .w(px(165.))
                                     .flex_none()
                                     .text_color(theme::text_muted())
                                     .child(line.source.clone()),
