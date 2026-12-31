@@ -358,6 +358,7 @@ def test_device_view(tools, tmp_path, monkeypatch):
     pump(lambda: view.fields["Battery"].text() == "81%, charging")
     assert view.fields["ECID (decimal)"].text() == str(ECID)
     assert view.enter_button.isEnabled() and not view.exit_button.isEnabled()
+    assert view.picture.isVisible() and not view.list.item(0).icon().isNull()
     if path := os.environ.get("IDM_SCREENSHOT_DEVICE"):
         window.grab().save(path)
 
@@ -390,3 +391,13 @@ def test_linux_uses_sysfs(monkeypatch):
     assert usb.uses_sysfs()
     monkeypatch.setattr("sys.platform", "darwin")
     assert not usb.uses_sysfs()
+
+
+def test_home_button():
+    pytest.importorskip("PyQt6.QtGui", exc_type=ImportError)
+    from idevice_manager.ui.device_icon import has_home_button
+
+    with_button = ["iPad2,7", "iPad7,3", "iPad12,1", "iPhone10,1", "iPhone14,6", "iPod9,1"]
+    without = ["iPad8,1", "iPad13,1", "iPhone10,3", "iPhone14,5", "AppleTV5,3", ""]
+    assert all(map(has_home_button, with_button))
+    assert not any(map(has_home_button, without))

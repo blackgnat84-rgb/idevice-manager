@@ -28,6 +28,7 @@ src/idevice_manager/
   ui/                   the only package that imports Qt
     qt_bridge.py        background work to queued Qt signals
     device_view.py      attached devices and recovery buttons
+    device_icon.py      drawn device icons
     firmware_view.py    firmware table and download panel
     app.py              main window and shutdown
   cli.py                same core, no GUI

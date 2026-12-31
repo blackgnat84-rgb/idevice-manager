@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -20,9 +21,14 @@ from ..core.process import ProcessManager
 from ..devices import actions
 from ..devices.info import Access, Battery, Device, Mode
 from ..devices.poller import DevicePoller, Snapshot
+from .device_icon import device_icon
 from .qt_bridge import BackgroundJob
 
 _NO_DEVICE = "Connect an iPhone, iPad or iPod touch with a USB cable."
+
+
+_LIST_ICON = 36
+_LARGE_ICON = 72
 
 
 class _Bridge(QObject):
@@ -45,6 +51,8 @@ class DeviceView(QWidget):
 
         self.list = QListWidget()
         self.list.setMaximumWidth(260)
+        self.list.setIconSize(QSize(_LIST_ICON, _LIST_ICON))
+        self.picture = QLabel()
         self.title = QLabel()
         font = self.title.font()
         font.setPointSizeF(font.pointSizeF() * 1.4)
@@ -94,8 +102,13 @@ class DeviceView(QWidget):
             buttons.addWidget(button)
         buttons.addStretch()
         details = QVBoxLayout()
-        details.addWidget(self.title)
-        details.addWidget(self.message)
+        heading = QVBoxLayout()
+        heading.addWidget(self.title)
+        heading.addWidget(self.message)
+        header = QHBoxLayout()
+        header.addWidget(self.picture)
+        header.addLayout(heading, 1)
+        details.addLayout(header)
         details.addLayout(form)
         details.addStretch()
         details.addWidget(self.status)
@@ -116,7 +129,9 @@ class DeviceView(QWidget):
         row = self._row_to_select()
         self.list.blockSignals(True)
         self.list.clear()
-        self.list.addItems([f"{d.name or d.model_name}\n{d.mode.value}" for d in self._devices])
+        for d in self._devices:
+            icon = device_icon(d.product_type, _LIST_ICON, self.palette())
+            self.list.addItem(QListWidgetItem(icon, f"{d.name or d.model_name}\n{d.mode.value}"))
         self.list.setCurrentRow(row)
         self.list.blockSignals(False)
         self._problem = snapshot.problem
@@ -135,12 +150,16 @@ class DeviceView(QWidget):
         device = self._devices[row] if 0 <= row < len(self._devices) else None
         if device is None:
             # Keep the last device in mind: it vanishes briefly while changing mode.
+            self.picture.hide()
             self.title.setText("No device")
             self.message.setText(self._problem or _NO_DEVICE)
             for label in self.fields.values():
                 label.setText("–")
         else:
             self._current = device
+            icon = device_icon(device.product_type, _LARGE_ICON, self.palette())
+            self.picture.setPixmap(icon.pixmap(QSize(_LARGE_ICON, _LARGE_ICON)))
+            self.picture.show()
             self.title.setText(device.model_name)
             lines = [_access_message(device), self._problem]
             self.message.setText("\n".join(line for line in lines if line))
