@@ -23,6 +23,9 @@ idevice-manager-gui = "idevice_manager.ui.app:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"idevice_manager.devices" = ["models.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]

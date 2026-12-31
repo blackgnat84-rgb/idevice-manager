@@ -5,9 +5,10 @@ from __future__ import annotations
 import sys
 
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabWidget
 
 from ..core.process import ProcessManager
+from .device_view import DeviceView
 from .firmware_view import FirmwareView
 
 
@@ -18,7 +19,17 @@ class MainWindow(QMainWindow):
         self.resize(860, 600)
         self.processes = ProcessManager()
         self.firmware = FirmwareView(self.processes)
-        self.setCentralWidget(self.firmware)
+        self.devices = DeviceView(self.processes)
+        self.devices.firmware_requested.connect(self._find_firmware)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.devices, "Device")
+        self.tabs.addTab(self.firmware, "Firmware")
+        self.setCentralWidget(self.tabs)
+        self.devices.poller.start()
+
+    def _find_firmware(self, product_type: str) -> None:
+        self.tabs.setCurrentWidget(self.firmware)
+        self.firmware.show_device(product_type)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if any(p.critical for p in self.processes.active):
@@ -30,6 +41,7 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
             return
+        self.devices.poller.stop()
         self.firmware.close_job()
         self.processes.shutdown()
         event.accept()

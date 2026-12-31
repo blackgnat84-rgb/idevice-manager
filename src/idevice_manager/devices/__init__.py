@@ -1,1 +1,1 @@
-"""Device polling and diagnostics (planned). Must not import Qt."""
+"""Device polling and diagnostics. Must not import Qt."""

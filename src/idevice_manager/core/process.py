@@ -310,8 +310,7 @@ class ProcessManager:
     def run(self, argv: Sequence[str | os.PathLike[str]], **options) -> ProcessResult:
         """Spawn and wait. For worker threads only.
 
-        Pass ``timeout`` for device queries: ``irecovery -q`` waits forever when
-        no device is attached.
+        Pass ``timeout`` for device queries, since a device can stop responding.
         """
         return self.start(argv, **options).wait()
 

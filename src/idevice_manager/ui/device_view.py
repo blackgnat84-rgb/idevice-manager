@@ -1,0 +1,239 @@
+"""Attached devices, their details and recovery mode buttons."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.process import ProcessManager
+from ..devices import actions
+from ..devices.info import Access, Battery, Device, Mode
+from ..devices.poller import DevicePoller, Snapshot
+from .qt_bridge import BackgroundJob
+
+_NO_DEVICE = "Connect an iPhone, iPad or iPod touch with a USB cable."
+
+
+class _Bridge(QObject):
+    changed = pyqtSignal(object)
+
+
+class DeviceView(QWidget):
+    firmware_requested = pyqtSignal(str)  # product type
+
+    def __init__(self, processes: ProcessManager, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._processes = processes
+        self._devices: tuple[Device, ...] = ()
+        self._current: Device | None = None
+        self._problem: str | None = None
+        self._job: BackgroundJob | None = None
+        self._bridge = _Bridge()
+        self._bridge.changed.connect(self.show_snapshot)
+        self.poller = DevicePoller(processes, self._bridge.changed.emit)
+
+        self.list = QListWidget()
+        self.list.setMaximumWidth(260)
+        self.title = QLabel()
+        font = self.title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        font.setBold(True)
+        self.title.setFont(font)
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.fields = {
+            name: QLabel()
+            for name in (
+                "Mode",
+                "Name",
+                "Product type",
+                "ECID (hex)",
+                "ECID (decimal)",
+                "Serial number",
+                "UDID",
+                "iOS version",
+                "Activation",
+                "Battery",
+                "Battery health",
+            )
+        }
+        form = QFormLayout()
+        for name, label in self.fields.items():
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow(name, label)
+        # Device names are free text; never let one be rendered as markup.
+        for label in (self.title, self.message, *self.fields.values()):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+
+        self.enter_button = QPushButton("Enter recovery mode")
+        self.exit_button = QPushButton("Exit recovery mode")
+        self.firmware_button = QPushButton("Find firmware")
+        self.refresh_button = QPushButton("Refresh")
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+
+        buttons = QHBoxLayout()
+        for button in (
+            self.enter_button,
+            self.exit_button,
+            self.firmware_button,
+            self.refresh_button,
+        ):
+            buttons.addWidget(button)
+        buttons.addStretch()
+        details = QVBoxLayout()
+        details.addWidget(self.title)
+        details.addWidget(self.message)
+        details.addLayout(form)
+        details.addStretch()
+        details.addWidget(self.status)
+        details.addLayout(buttons)
+        layout = QHBoxLayout(self)
+        layout.addWidget(self.list)
+        layout.addLayout(details, 1)
+
+        self.list.currentRowChanged.connect(self._select_row)
+        self.enter_button.clicked.connect(self.enter_recovery)
+        self.exit_button.clicked.connect(self.exit_recovery)
+        self.firmware_button.clicked.connect(self._request_firmware)
+        self.refresh_button.clicked.connect(self.poller.refresh)
+        self.show_snapshot(Snapshot())
+
+    def show_snapshot(self, snapshot: Snapshot) -> None:
+        self._devices = snapshot.devices
+        row = self._row_to_select()
+        self.list.blockSignals(True)
+        self.list.clear()
+        self.list.addItems([f"{d.name or d.model_name}\n{d.mode.value}" for d in self._devices])
+        self.list.setCurrentRow(row)
+        self.list.blockSignals(False)
+        self._problem = snapshot.problem
+        self._select_row(row)
+
+    def _row_to_select(self) -> int:
+        """Keep the selection, following a device by ECID when it changes mode."""
+        old = self._current
+        if old is not None:
+            for row, device in enumerate(self._devices):
+                if device.key == old.key or (old.ecid and device.ecid == old.ecid):
+                    return row
+        return 0 if self._devices else -1
+
+    def _select_row(self, row: int) -> None:
+        device = self._devices[row] if 0 <= row < len(self._devices) else None
+        if device is None:
+            # Keep the last device in mind: it vanishes briefly while changing mode.
+            self.title.setText("No device")
+            self.message.setText(self._problem or _NO_DEVICE)
+            for label in self.fields.values():
+                label.setText("–")
+        else:
+            self._current = device
+            self.title.setText(device.model_name)
+            lines = [_access_message(device), self._problem]
+            self.message.setText("\n".join(line for line in lines if line))
+            for name, value in _describe(device).items():
+                self.fields[name].setText(value or "–")
+        self._update_buttons()
+
+    def _selected(self) -> Device | None:
+        row = self.list.currentRow()
+        return self._devices[row] if 0 <= row < len(self._devices) else None
+
+    def _update_buttons(self) -> None:
+        device = self._selected()
+        idle = device is not None and self._job is None
+        self.enter_button.setEnabled(idle and actions.can_enter_recovery(device))
+        self.exit_button.setEnabled(idle and actions.can_exit_recovery(device))
+        self.firmware_button.setEnabled(device is not None and bool(device.product_type))
+
+    def _request_firmware(self) -> None:
+        device = self._selected()
+        if device and device.product_type:
+            self.firmware_requested.emit(device.product_type)
+
+    # -- actions -----------------------------------------------------------
+
+    def enter_recovery(self) -> None:
+        device = self._selected()
+        if device is None or self._job:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Enter recovery mode",
+            f"Restart {device.name or device.model_name} into recovery mode? "
+            "It cannot be used normally until it leaves recovery mode. No data is erased.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._start(actions.enter_recovery, device, "Restarting into recovery mode…")
+
+    def exit_recovery(self) -> None:
+        device = self._selected()
+        if device is not None and self._job is None:
+            self._start(actions.exit_recovery, device, "Restarting into iOS…")
+
+    def _start(self, action: Callable, device: Device, status: str) -> None:
+        self.status.setText(status)
+        self._job = BackgroundJob(lambda job: action(self._processes, self.poller, device))
+        self._job.succeeded.connect(self._on_done)
+        self._job.failed.connect(self._on_failed)
+        self._update_buttons()
+        self._job.start()
+
+    def _on_done(self, _result: object) -> None:
+        self._job = None
+        self.status.setText("Command sent. The device can take a minute to restart.")
+        self._update_buttons()
+
+    def _on_failed(self, error: Exception) -> None:
+        self._job = None
+        self.status.setText(f"Failed: {error}")
+        self._update_buttons()
+
+
+def _access_message(device: Device) -> str | None:
+    if device.pwned:
+        return f"Pwned DFU ({device.pwned})"
+    if device.mode is Mode.DFU:
+        return "To leave DFU mode, force restart the device with its buttons."
+    if device.access is Access.READY:
+        return None
+    return f"{device.access.value}: {device.detail}" if device.detail else device.access.value
+
+
+def _describe(device: Device) -> dict[str, str | None]:
+    battery = device.battery or Battery()
+    level = None if battery.level is None else f"{battery.level}%"
+    if level and battery.charging:
+        level += ", charging"
+    health = None if battery.health is None else f"about {battery.health}%"
+    if battery.cycles is not None:
+        health = f"{health or 'unknown'}, {battery.cycles} cycles"
+    version = device.ios_version
+    if version and device.build:
+        version += f" ({device.build})"
+    return {
+        "Mode": device.mode.value,
+        "Name": device.name,
+        "Product type": device.product_type,
+        "ECID (hex)": device.ecid_hex,
+        "ECID (decimal)": None if device.ecid is None else str(device.ecid),
+        "Serial number": device.serial,
+        "UDID": device.udid,
+        "iOS version": version,
+        "Activation": device.activation,
+        "Battery": level,
+        "Battery health": health,
+    }

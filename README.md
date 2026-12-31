@@ -3,16 +3,16 @@
 Desktop utility for managing iOS devices and firmware on Linux, macOS and Windows.
 Python 3.10+ with a PyQt6 front end, wrapping standard open-source tools.
 
-**Status:** the process wrapper and firmware downloader work. Device detection,
-restore and ramdisk support are designed but not built; see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Status:** device detection and the firmware downloader are built. Detection has been
+tested only against simulated devices. Restore and ramdisk support are designed but not
+built; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Setup
 
-The downloader needs `aria2c`. On Debian or Ubuntu:
+On Debian or Ubuntu:
 
 ```bash
-sudo apt install aria2
+sudo apt install aria2 libimobiledevice-utils irecovery usbmuxd
 ```
 
 ```bash
@@ -23,6 +23,10 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[gui,dev]'
 
 ```bash
 .venv/bin/idevice-manager-gui
+```
+
+```bash
+.venv/bin/idevice-manager devices
 ```
 
 ```bash

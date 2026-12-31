@@ -10,8 +10,11 @@ src/idevice_manager/
     process.py          ManagedProcess, ProcessManager
     tools.py            finds external binaries
   devices/              no Qt
-    poller.py *         polls normal, recovery and DFU modes; emits attach/detach/change
-    info.py *           parses ideviceinfo and irecovery -q output
+    info.py             Device model and output parsers
+    usb.py              finds recovery and DFU devices
+    poller.py           polling thread, publishes snapshots
+    actions.py          enter and exit recovery mode
+    models.json         product names and board IDs, from scripts/update_models.py
   firmware/             no Qt
     ipsw_api.py         ipsw.me v4 client
     aria2_parser.py     aria2c readout to progress
@@ -24,6 +27,7 @@ src/idevice_manager/
     tunnel.py *         iproxy lifetime and SSH readiness
   ui/                   the only package that imports Qt
     qt_bridge.py        background work to queued Qt signals
+    device_view.py      attached devices and recovery buttons
     firmware_view.py    firmware table and download panel
     app.py              main window and shutdown
   cli.py                same core, no GUI
@@ -38,8 +42,12 @@ the UI thread.
 
 ## Rules for tool wrappers
 
-- **Always set a timeout on device queries.** `irecovery -q` waits forever when no
-  device is attached.
+- **Always set a timeout on device queries.** `irecovery` retries for 6 seconds when no
+  device is attached, and a device can stop responding mid-query.
+- **Hold `poller.exclusive()` while talking to a device.** Restores and ramdisk boots
+  must not compete with polling.
+- **Do not trust exit codes alone.** `ideviceenterrecovery` exits 0 and prints a success
+  line even after a failure. `irecovery -n` reports nothing when it fails.
 - **Check that output arrives live.** Tools may block-buffer piped stdout. aria2c does,
   hence `--stderr=true`.
 - **Mark flashing as critical.** Set `process.critical = True` before the first
@@ -47,6 +55,21 @@ the UI thread.
 - **stdin is closed.** `idevicerestore` needs `-y`, which also disables its data-loss
   prompts, so the UI must ask for confirmation itself.
 - **Target devices by ECID** (`-i`) once more than one can be attached.
+
+## Device detection
+
+Normal mode uses `idevice_id` and `ideviceinfo`. Recovery and DFU differ by platform:
+
+- **Linux** reads the USB serial string from sysfs. This never opens the device and sees
+  all of them.
+- **macOS and Windows** run `irecovery -q` every 5 seconds. It opens the device and
+  reports only the first one, so a second recovery or DFU device is not shown.
+
+`ideviceinfo` makes an unpaired device show its Trust prompt. If the user declines, the
+poller does not ask again until they press Refresh.
+
+Battery health is `NominalChargeCapacity` (or `AppleRawMaxCapacity`) divided by
+`DesignCapacity`. It is an estimate and can differ from the figure in iOS Settings.
 
 ## Notes for the planned modules
 

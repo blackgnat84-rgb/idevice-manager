@@ -99,6 +99,12 @@ class FirmwareView(QWidget):
         self.status.setText(f"Looking up {identifier}…")
         self._start(BackgroundJob(lambda job: fetch_device(identifier)), self._on_fetched)
 
+    def show_device(self, product_type: str) -> None:
+        """Look up ``product_type``, unless a download is in progress."""
+        if self._job is None:
+            self.identifier.setText(product_type)
+            self.fetch()
+
     def download(self) -> None:
         firmware = self._selected()
         if self._job or firmware is None:

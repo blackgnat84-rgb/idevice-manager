@@ -11,6 +11,7 @@ INSTALL_HINTS = {
     "idevice_id": "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)",
     "ideviceinfo": "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)",
     "ideviceenterrecovery": "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)",
+    "idevicediagnostics": "libimobiledevice (Debian/Ubuntu: libimobiledevice-utils)",
     "irecovery": "libirecovery (Debian/Ubuntu: irecovery)",
     "idevicerestore": "idevicerestore",
     "iproxy": "libusbmuxd (Debian/Ubuntu: libusbmuxd-tools)",
